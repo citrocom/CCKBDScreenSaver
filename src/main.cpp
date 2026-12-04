@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CCKBDScreenSaver - Ken Burns slideshow screen saver
+// Copyright (c) 2026 Markus Debus, CITRO Computer
+//
+// Entry point. Windows starts a screen saver with these arguments:
+//   /s            run the screen saver (full screen)
+//   /c[:hwnd]     show the settings dialog (also: no arguments)
+//   /p <hwnd>     preview inside the small monitor picture of the settings page
+//   /a <hwnd>     change password (Windows 9x only - ignored)
+
+#include <windows.h>
+#include <dwrite.h>
+#include <mmsystem.h>
+#include <shellapi.h>
+#include <cstdlib>
+#include <cwctype>
+#include <memory>
+#include <string>
+#include <vector>
+#include "../res/resource.h"
+#include "common.h"
+#include "configdlg.h"
+#include "monitors.h"
+#include "playlist.h"
+#include "renderer.h"
+#include "settings.h"
+
+namespace {
+
+const wchar_t kWindowClass[] = L"CCKBDScreenSaverWindow";
+
+enum class RunMode { Config, Preview, Saver, None };
+
+struct CommandLine {
+    RunMode mode = RunMode::Config;
+    HWND    hwnd = nullptr;
+};
+
+bool  g_preview = false;
+bool  g_exiting = false;
+POINT g_startCursor{};
+
+CommandLine ParseCommandLine() {
+    CommandLine cl;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return cl;
+    if (argc >= 2) {
+        std::wstring a = argv[1];
+        if (!a.empty() && (a[0] == L'/' || a[0] == L'-')) {
+            const wchar_t c = static_cast<wchar_t>(towlower(a.size() > 1 ? a[1] : L' '));
+            std::wstring num;
+            const size_t colon = a.find(L':');
+            if (colon != std::wstring::npos) num = a.substr(colon + 1);
+            else if (argc >= 3) num = argv[2];
+            const HWND h = num.empty() ? nullptr : reinterpret_cast<HWND>(static_cast<INT_PTR>(_wcstoui64(num.c_str(), nullptr, 10)));
+            switch (c) {
+                case L's': cl.mode = RunMode::Saver; break;
+                case L'p': cl.mode = h ? RunMode::Preview : RunMode::None; cl.hwnd = h; break;
+                case L'c': cl.mode = RunMode::Config; cl.hwnd = h; break;
+                case L'a': cl.mode = RunMode::None; break;
+                default:   cl.mode = RunMode::Config; break;
+            }
+        }
+    }
+    LocalFree(argv);
+    return cl;
+}
+
+void RequestExit() {
+    if (!g_exiting) {
+        g_exiting = true;
+        PostQuitMessage(0);
+    }
+}
+
+LRESULT CALLBACK SaverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_SETCURSOR:
+            if (!g_preview) { SetCursor(nullptr); return TRUE; }
+            break;
+
+        case WM_MOUSEMOVE:
+            if (!g_preview) {
+                POINT pt;
+                GetCursorPos(&pt);
+                if (std::abs(pt.x - g_startCursor.x) > 10 || std::abs(pt.y - g_startCursor.y) > 10) RequestExit();
+            }
+            return 0;
+
+        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
+        case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
+        case WM_KEYDOWN: case WM_SYSKEYDOWN:
+            if (!g_preview) RequestExit();
+            return 0;
+
+        case WM_ACTIVATEAPP:
+            if (!wp && !g_preview) RequestExit();
+            break;
+
+        case WM_SYSCOMMAND:
+            if ((wp & 0xFFF0) == SC_SCREENSAVE) return 0;   // already running
+            break;
+
+        case WM_ERASEBKGND: {
+            // Direct2D paints the window; only erase while no renderer is attached or it failed.
+            auto* r = reinterpret_cast<Renderer*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (r && !r->Failed()) return 1;
+            break;
+        }
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            auto* r = reinterpret_cast<Renderer*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (r && r->Failed()) {
+                // Fallback text with GDI if Direct2D is not available at all.
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(200, 200, 200));
+                SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+                DrawTextW(dc, r->FailText().c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_CLOSE:
+            if (!g_preview) { RequestExit(); return 0; }
+            break;
+
+        case WM_DESTROY:
+            if (g_preview) PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void RegisterWindowClass(HINSTANCE inst) {
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.style         = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc   = SaverWndProc;
+    wc.hInstance     = inst;
+    wc.hIcon         = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
+    wc.hCursor       = nullptr;
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    wc.lpszClassName = kWindowClass;
+    RegisterClassExW(&wc);
+}
+
+Com<IDWriteFactory> CreateDWrite() {
+    Com<IDWriteFactory> f;
+    DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(f.Put()));
+    return f;
+}
+
+uint64_t MakeSeed() {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return Mix64(static_cast<uint64_t>(c.QuadPart) ^ (GetTickCount64() << 20) ^ GetCurrentProcessId());
+}
+
+void MessageLoop() {
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Full screen mode (/s)
+// ---------------------------------------------------------------------------
+struct SaverWindow {
+    RECT rect{};               // screen coordinates
+    bool render = false;       // false = disabled monitor (black)
+    bool hasPrimary = false;
+    RECT primaryRect{};        // screen coordinates of the primary monitor
+    HWND hwnd = nullptr;
+};
+
+int RunSaver(HINSTANCE inst) {
+    // Only one instance (Windows may start the screen saver again while it is running).
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\CCKBDScreenSaver.Running");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (mutex) CloseHandle(mutex);
+        return 0;
+    }
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    timeBeginPeriod(1);
+    Settings s;
+    s.Load();
+    GetCursorPos(&g_startCursor);
+    RegisterWindowClass(inst);
+
+    // ---- Decide which windows are needed
+    std::vector<MonitorDesc> mons = EnumerateMonitors();
+    std::vector<MonitorDesc> enabled, disabled;
+    for (const auto& m : mons) (s.IsMonitorDisabled(m.device) ? disabled : enabled).push_back(m);
+    if (enabled.empty() && !mons.empty()) {   // never switch everything off
+        enabled.push_back(mons.front());
+        disabled.erase(disabled.begin());
+    }
+    if (mons.empty()) {
+        MonitorDesc v;
+        v.rect = {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                  GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                  GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+        v.primary = true;
+        enabled.push_back(v);
+    }
+    RECT primaryRect = enabled.front().rect;
+    for (const auto& m : mons)
+        if (m.primary) primaryRect = m.rect;
+
+    std::vector<SaverWindow> wins;
+    if (s.monitorMode == MonitorMode::Span) {
+        SaverWindow w;
+        w.render = true;
+        w.rect = enabled.front().rect;
+        for (const auto& m : enabled) {
+            UnionRect(&w.rect, &w.rect, &m.rect);
+            if (m.primary) w.hasPrimary = true;
+        }
+        w.primaryRect = primaryRect;
+        wins.push_back(w);
+    } else {
+        for (const auto& m : enabled) {
+            SaverWindow w;
+            w.render = true;
+            w.rect = m.rect;
+            w.hasPrimary = m.primary;
+            w.primaryRect = m.rect;
+            wins.push_back(w);
+        }
+    }
+    for (const auto& m : disabled) {   // created last -> on top of a spanning window
+        SaverWindow w;
+        w.rect = m.rect;
+        wins.push_back(w);
+    }
+
+    for (auto& w : wins) {
+        w.hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kWindowClass, L"CCKBDScreenSaver",
+                                 WS_POPUP | WS_VISIBLE, w.rect.left, w.rect.top, w.rect.right - w.rect.left,
+                                 w.rect.bottom - w.rect.top, nullptr, nullptr, inst, nullptr);
+    }
+    if (!wins.empty() && wins.front().hwnd) SetForegroundWindow(wins.front().hwnd);
+
+    // ---- Picture list and renderers
+    Playlist playlist;
+    std::wstring playlistError;
+    playlist.Scan(s.pictureFolder, playlistError);
+    Com<IDWriteFactory> dwrite = CreateDWrite();
+    const uint64_t seed = MakeSeed();
+    const size_t startIndex =
+        (s.order == PictureOrder::Sequential && s.resumeSequence && playlist.Count()) ? s.lastIndex % playlist.Count() : 0;
+
+    int renderCount = 0;
+    bool anyPrimary = false;
+    for (const auto& w : wins) {
+        if (w.render) ++renderCount;
+        if (w.render && w.hasPrimary) anyPrimary = true;
+    }
+    const int streamCount = s.monitorMode == MonitorMode::Different ? renderCount : 1;
+
+    std::vector<std::unique_ptr<Renderer>> renderers;
+    int streamIndex = 0;
+    bool firstRender = true;
+    for (auto& w : wins) {
+        if (!w.render || !w.hwnd) continue;
+        RendererConfig rc;
+        rc.hwnd        = w.hwnd;
+        rc.streamIndex = s.monitorMode == MonitorMode::Different ? streamIndex : 0;
+        rc.streamCount = streamCount;
+        rc.seed        = seed;
+        rc.startIndex  = startIndex;
+        rc.overlays    = !s.overlayPrimaryOnly || w.hasPrimary || (!anyPrimary && firstRender);
+        GetClientRect(w.hwnd, &rc.overlayRect);
+        if (s.overlayPrimaryOnly && w.hasPrimary) {
+            // Overlay only in the part of the window that is the primary monitor.
+            rc.overlayRect = w.primaryRect;
+            OffsetRect(&rc.overlayRect, -w.rect.left, -w.rect.top);
+        }
+        auto r = std::make_unique<Renderer>(s, playlist, playlistError, dwrite.Get(), rc);
+        SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(r.get()));
+        r->Start();
+        renderers.push_back(std::move(r));
+        ++streamIndex;
+        firstRender = false;
+    }
+
+    MessageLoop();
+
+    // ---- Shutdown
+    for (auto& w : wins)
+        if (w.hwnd) ShowWindow(w.hwnd, SW_HIDE);
+    for (auto& r : renderers) r->Stop();
+    if (s.order == PictureOrder::Sequential && s.resumeSequence && !renderers.empty() && playlist.Count()) {
+        const LONG idx = renderers.front()->CurrentListIndex();
+        if (idx >= 0)
+            Settings::SaveLastIndex(static_cast<DWORD>((static_cast<size_t>(idx) + streamCount) % playlist.Count()));
+    }
+    for (auto& w : wins)
+        if (w.hwnd) {
+            SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(w.hwnd);
+        }
+    renderers.clear();
+    dwrite.Reset();
+    timeEndPeriod(1);
+    CoUninitialize();
+    if (mutex) CloseHandle(mutex);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Preview mode (/p <hwnd>)
+// ---------------------------------------------------------------------------
+int RunPreview(HINSTANCE inst, HWND parent) {
+    g_preview = true;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    RegisterWindowClass(inst);
+    RECT rc;
+    GetClientRect(parent, &rc);
+    HWND hwnd = CreateWindowExW(0, kWindowClass, L"CCKBDScreenSaver Preview", WS_CHILD | WS_VISIBLE, 0, 0,
+                                rc.right - rc.left, rc.bottom - rc.top, parent, nullptr, inst, nullptr);
+    if (!hwnd) { CoUninitialize(); return 1; }
+
+    Settings s;
+    s.Load();
+    Playlist playlist;
+    std::wstring err;
+    if (!playlist.Scan(s.pictureFolder, err)) err = L"No pictures";
+    Com<IDWriteFactory> dwrite = CreateDWrite();
+
+    RendererConfig cfg;
+    cfg.hwnd = hwnd;
+    cfg.seed = MakeSeed();
+    cfg.preview = true;
+    cfg.overlays = false;
+    {
+        Renderer r(s, playlist, err, dwrite.Get(), cfg);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&r));
+        r.Start();
+        MessageLoop();
+        if (IsWindow(hwnd)) SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        r.Stop();
+    }
+    dwrite.Reset();
+    CoUninitialize();
+    return 0;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    const CommandLine cl = ParseCommandLine();
+    switch (cl.mode) {
+        case RunMode::Saver:
+            return RunSaver(inst);
+        case RunMode::Preview:
+            return RunPreview(inst, cl.hwnd);
+        case RunMode::Config: {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            HWND parent = (cl.hwnd && IsWindow(cl.hwnd)) ? cl.hwnd : nullptr;
+            ShowConfigDialog(inst, parent);
+            CoUninitialize();
+            return 0;
+        }
+        default:
+            return 0;
+    }
+}

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CCKBDScreenSaver - Ken Burns slideshow screen saver
+// Copyright (c) 2026 Markus Debus, CITRO Computer
+//
+// Resource script: icon, manifest, version information, settings dialog.
+
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+#include "../src/version.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDI_APP ICON "app.ico"
+
+1 24 "app.manifest"
+
+// String 1 = screen saver name shown in the Windows screen saver settings.
+STRINGTABLE
+BEGIN
+    IDS_DESCRIPTION "CCKBDScreenSaver"
+END
+
+// ---------------------------------------------------------------------------
+// Version information (file version and product version are always identical)
+// ---------------------------------------------------------------------------
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    APP_VER_MAJOR,APP_VER_MINOR,APP_VER_PATCH,APP_VER_BUILD
+ PRODUCTVERSION APP_VER_MAJOR,APP_VER_MINOR,APP_VER_PATCH,APP_VER_BUILD
+ FILEFLAGSMASK  0x3fL
+ FILEFLAGS      0x0L
+ FILEOS         VOS_NT_WINDOWS32
+ FILETYPE       VFT_APP
+ FILESUBTYPE    VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "Comments",         APP_URL
+            VALUE "CompanyName",      APP_COMPANY
+            VALUE "FileDescription",  APP_DESCRIPTION
+            VALUE "FileVersion",      APP_VERSION_STR
+            VALUE "InternalName",     APP_NAME
+            VALUE "LegalCopyright",   APP_COPYRIGHT
+            VALUE "OriginalFilename", "CCKBDScreenSaver.scr"
+            VALUE "ProductName",      APP_NAME
+            VALUE "ProductVersion",   APP_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+
+// ---------------------------------------------------------------------------
+// Settings dialog
+// ---------------------------------------------------------------------------
+IDD_CONFIG DIALOGEX 0, 0, 470, 292
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CCKBDScreenSaver Settings"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    // ---------------- Pictures
+    GROUPBOX        "Pictures", -1, 7, 4, 226, 110
+    LTEXT           "Folder:", -1, 14, 19, 30, 8
+    EDITTEXT        IDC_FOLDER, 46, 17, 130, 13, ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...", IDC_BROWSE, 180, 16, 46, 14
+    LTEXT           "Order:", -1, 14, 37, 30, 8
+    AUTORADIOBUTTON "&Sequential", IDC_ORDER_SEQ, 46, 36, 54, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Random", IDC_ORDER_RND, 102, 36, 44, 10
+    AUTORADIOBUTTON "S&huffle", IDC_ORDER_SHF, 150, 36, 60, 10
+    LTEXT           "Seconds per picture:", -1, 14, 55, 74, 8
+    EDITTEXT        IDC_SECONDS, 90, 53, 34, 13, ES_NUMBER | WS_GROUP
+    CONTROL         "", IDC_SECONDS_SPIN, "msctls_updown32",
+                    UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS,
+                    124, 53, 10, 13
+    LTEXT           "Display:", -1, 14, 73, 30, 8
+    COMBOBOX        IDC_FITMODE, 46, 71, 180, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Resume the sequential order where it stopped last time", IDC_RESUME, 14, 93, 212, 10
+
+    // ---------------- Motion
+    GROUPBOX        "Motion", -1, 7, 118, 226, 148
+    LTEXT           "Zoom speed:", -1, 14, 133, 60, 8
+    LTEXT           "Slow", -1, 76, 133, 20, 8
+    CONTROL         "", IDC_ZOOMSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 130, 96, 15
+    LTEXT           "Fast", -1, 198, 133, 28, 8
+    LTEXT           "Max. pan speed:", -1, 14, 151, 60, 8
+    LTEXT           "Slow", -1, 76, 151, 20, 8
+    CONTROL         "", IDC_PANSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 148, 96, 15
+    LTEXT           "Fast", -1, 198, 151, 28, 8
+    LTEXT           "Max. zoom:", -1, 14, 169, 60, 8
+    LTEXT           "Small", -1, 76, 169, 20, 8
+    CONTROL         "", IDC_ZOOMDIST, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 166, 96, 15
+    LTEXT           "Large", -1, 198, 169, 28, 8
+    LTEXT           "Quality:", -1, 14, 187, 60, 8
+    LTEXT           "Low", -1, 76, 187, 20, 8
+    CONTROL         "", IDC_QUALITY, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 184, 96, 15
+    LTEXT           "High", -1, 198, 187, 28, 8
+    AUTOCHECKBOX    "Always pan across the entire picture", IDC_PANENTIRE, 14, 207, 212, 10
+    AUTOCHECKBOX    "Prefer the upper part of the picture (portraits)", IDC_VBIAS, 14, 219, 212, 10
+    AUTOCHECKBOX    "Zoom towards areas with many details (e.g. faces)", IDC_DETAIL, 14, 231, 212, 10
+    AUTOCHECKBOX    "Smooth acceleration (ease in / ease out)", IDC_SMOOTH, 14, 243, 212, 10
+
+    // ---------------- Transitions
+    GROUPBOX        "Transitions", -1, 240, 4, 223, 84
+    LTEXT           "Duration:", -1, 247, 19, 40, 8
+    LTEXT           "Short", -1, 290, 19, 22, 8
+    CONTROL         "", IDC_TRANSSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 312, 16, 110, 15
+    LTEXT           "Long", -1, 425, 19, 30, 8
+    AUTOCHECKBOX    "Crossfade", IDC_TR_CROSSFADE, 247, 37, 52, 10
+    AUTOCHECKBOX    "Dip to black", IDC_TR_DIPBLACK, 300, 37, 54, 10
+    AUTOCHECKBOX    "Soft wipe", IDC_TR_WIPE, 356, 37, 50, 10
+    AUTOCHECKBOX    "Push", IDC_TR_PUSH, 410, 37, 48, 10
+    AUTOCHECKBOX    "Zoom", IDC_TR_ZOOM, 247, 50, 52, 10
+    AUTOCHECKBOX    "Blur", IDC_TR_BLUR, 300, 50, 54, 10
+    AUTOCHECKBOX    "Iris (circle)", IDC_TR_IRIS, 356, 50, 52, 10
+    AUTOCHECKBOX    "Blinds", IDC_TR_BLINDS, 410, 50, 48, 10
+    LTEXT           "One of the enabled transitions is chosen at random for each picture.", -1, 247, 66, 210, 16
+
+    // ---------------- Overlays
+    GROUPBOX        "Overlays", -1, 240, 92, 223, 76
+    AUTOCHECKBOX    "Clock", IDC_OVL_CLOCK, 247, 106, 50, 10
+    AUTOCHECKBOX    "Date", IDC_OVL_DATE, 300, 106, 50, 10
+    AUTOCHECKBOX    "File name", IDC_OVL_FILENAME, 356, 106, 60, 10
+    AUTOCHECKBOX    "Date taken (EXIF)", IDC_OVL_TAKEN, 247, 118, 80, 10
+    AUTOCHECKBOX    "Picture counter", IDC_OVL_COUNTER, 356, 118, 70, 10
+    LTEXT           "Position:", -1, 247, 134, 32, 8
+    COMBOBOX        IDC_OVL_POS, 282, 132, 72, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Size:", -1, 362, 134, 20, 8
+    COMBOBOX        IDC_OVL_SIZE, 384, 132, 72, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Primary monitor only", IDC_OVL_PRIMARY, 247, 152, 120, 10
+
+    // ---------------- Monitors
+    GROUPBOX        "Monitors", -1, 240, 172, 223, 94
+    AUTORADIOBUTTON "Same picture on all monitors", IDC_MON_SAME, 247, 185, 200, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Different picture on each monitor", IDC_MON_DIFF, 247, 196, 200, 10
+    AUTORADIOBUTTON "One picture spanning all monitors", IDC_MON_SPAN, 247, 207, 200, 10
+    CONTROL         "", IDC_MONLIST, "SysListView32",
+                    LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP | WS_GROUP,
+                    247, 220, 209, 30
+    AUTOCHECKBOX    "Force software rendering (troubleshooting)", IDC_SOFTWARE, 247, 253, 209, 10
+
+    // ---------------- Bottom
+    LTEXT           "", IDC_ABOUT, 7, 272, 230, 18
+    PUSHBUTTON      "&Defaults", IDC_DEFAULTS, 248, 272, 50, 14
+    PUSHBUTTON      "&Test", IDC_TEST, 302, 272, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 356, 272, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 410, 272, 53, 14
+END
