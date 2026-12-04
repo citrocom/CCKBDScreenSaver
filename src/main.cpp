@@ -23,10 +23,12 @@
 #include "common.h"
 #include "configdlg.h"
 #include "install.h"
+#include "log.h"
 #include "monitors.h"
 #include "playlist.h"
 #include "renderer.h"
 #include "settings.h"
+#include "version.h"
 
 namespace {
 
@@ -42,6 +44,12 @@ struct CommandLine {
 bool  g_preview = false;
 bool  g_exiting = false;
 POINT g_startCursor{};
+
+// Watchdog (log file only): detects render/loader threads that make no progress.
+constexpr UINT_PTR      kWatchdogTimer = 1;
+std::vector<Renderer*>  g_watch;
+std::vector<bool>       g_stallReported;
+std::vector<bool>       g_loaderReported;
 
 CommandLine ParseCommandLine() {
     CommandLine cl;
@@ -72,11 +80,98 @@ CommandLine ParseCommandLine() {
     return cl;
 }
 
-void RequestExit() {
+void RequestExit(const wchar_t* reason) {
     if (!g_exiting) {
         g_exiting = true;
+        LOG(L"exit requested: %ls", reason);
         PostQuitMessage(0);
     }
+}
+
+void CheckRenderers() {
+    const ULONGLONG now = GetTickCount64();
+    for (size_t i = 0; i < g_watch.size(); ++i) {
+        Renderer* r = g_watch[i];
+        const ULONGLONG age = now - r->LastBeat();
+        if (age > 5000 && !g_stallReported[i]) {
+            g_stallReported[i] = true;
+            LOG(L"WATCHDOG: M%d render thread without progress for %.1f s, phase '%ls'", r->Id(), age / 1000.0,
+                r->Phase());
+        } else if (age <= 5000 && g_stallReported[i]) {
+            g_stallReported[i] = false;
+            LOG(L"WATCHDOG: M%d render thread running again", r->Id());
+        }
+        std::wstring file;
+        ULONGLONG since = 0;
+        const bool busy = r->LoaderBusy(file, since);
+        if (busy && now - since > 20000 && !g_loaderReported[i]) {
+            g_loaderReported[i] = true;
+            LOG(L"WATCHDOG: M%d loader busy with '%ls' for %.1f s", r->Id(), file.c_str(), (now - since) / 1000.0);
+        } else if (!busy) {
+            g_loaderReported[i] = false;
+        }
+    }
+}
+
+// Waits until all renderer threads have ended, while still processing window
+// messages: Direct2D/DXGI may send messages to the windows (which belong to this
+// thread) while a render target is released - not pumping would block both sides.
+// Returns false if threads are still running after 'timeoutMs'.
+bool WaitForRenderers(const std::vector<Renderer*>& renderers, DWORD timeoutMs) {
+    std::vector<HANDLE> handles;
+    for (Renderer* r : renderers) {
+        HANDLE h[2];
+        const int n = r->ThreadHandles(h);
+        handles.insert(handles.end(), h, h + n);
+    }
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    while (!handles.empty()) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return false;
+        const DWORD r = MsgWaitForMultipleObjects(static_cast<DWORD>(std::min<size_t>(handles.size(), 63)),
+                                                  handles.data(), FALSE, static_cast<DWORD>(deadline - now),
+                                                  QS_ALLINPUT);
+        if (r >= WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + handles.size()) {
+            handles.erase(handles.begin() + (r - WAIT_OBJECT_0));
+        } else if (r == WAIT_OBJECT_0 + std::min<size_t>(handles.size(), 63)) {
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        } else if (r == WAIT_TIMEOUT) {
+            return false;
+        } else {
+            Sleep(10);
+        }
+    }
+    return true;
+}
+
+void LogSystemInfo() {
+    if (!applog::Enabled()) return;
+    typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW*);
+    OSVERSIONINFOW ov{};
+    ov.dwOSVersionInfoSize = sizeof(ov);
+    if (auto fn = reinterpret_cast<RtlGetVersionFn>(
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"))))
+        fn(&ov);
+    BOOL wow = FALSE;
+    IsWow64Process(GetCurrentProcess(), &wow);
+    LOG(L"%ls %ls (%ls%ls), Windows %lu.%lu build %lu", L"" APP_NAME, L"" APP_VERSION_STR,
+        sizeof(void*) == 8 ? L"x64" : L"x86", wow ? L" on 64-bit Windows" : L"", ov.dwMajorVersion, ov.dwMinorVersion,
+        ov.dwBuildNumber);
+    LOG(L"file: %ls", install::ModulePath().c_str());
+}
+
+void LogSettings(const Settings& s) {
+    if (!applog::Enabled()) return;
+    LOG(L"settings: folder '%ls'%ls, order %d, %d s/picture, display %d, zoom %d/%d, pan %d, quality %d, "
+        L"transitions 0x%02X (%.1f s), monitor mode %d, disabled '%ls', software %d",
+        s.pictureFolder.c_str(), s.includeSubfolders ? L" + subfolders" : L"", static_cast<int>(s.order),
+        s.secondsPerImage, static_cast<int>(s.fitMode), s.zoomSpeed, s.zoomDistance, s.panSpeed, s.quality,
+        s.transitions, s.TransitionSeconds(), static_cast<int>(s.monitorMode), s.disabledMonitors.c_str(),
+        s.forceSoftware ? 1 : 0);
 }
 
 LRESULT CALLBACK SaverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -89,18 +184,32 @@ LRESULT CALLBACK SaverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (!g_preview) {
                 POINT pt;
                 GetCursorPos(&pt);
-                if (std::abs(pt.x - g_startCursor.x) > 10 || std::abs(pt.y - g_startCursor.y) > 10) RequestExit();
+                if (std::abs(pt.x - g_startCursor.x) > 10 || std::abs(pt.y - g_startCursor.y) > 10)
+                    RequestExit(L"mouse moved");
             }
             return 0;
 
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
         case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         case WM_KEYDOWN: case WM_SYSKEYDOWN:
-            if (!g_preview) RequestExit();
+            if (!g_preview) RequestExit(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN ? L"key pressed" : L"mouse button/wheel");
             return 0;
 
         case WM_ACTIVATEAPP:
-            if (!wp && !g_preview) RequestExit();
+            if (!wp && !g_preview) RequestExit(L"another application was activated");
+            break;
+
+        case WM_TIMER:
+            if (wp == kWatchdogTimer) CheckRenderers();
+            return 0;
+
+        case WM_POWERBROADCAST:
+            if (wp == PBT_APMSUSPEND) LOG(L"system goes to sleep");
+            else if (wp == PBT_APMRESUMEAUTOMATIC) LOG(L"system resumed from sleep");
+            break;
+
+        case WM_DISPLAYCHANGE:
+            LOG(L"display settings changed: %ux%u, %u bpp", LOWORD(lp), HIWORD(lp), static_cast<unsigned>(wp));
             break;
 
         case WM_SYSCOMMAND:
@@ -133,7 +242,7 @@ LRESULT CALLBACK SaverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_CLOSE:
-            if (!g_preview) { RequestExit(); return 0; }
+            if (!g_preview) { RequestExit(L"WM_CLOSE"); return 0; }
             break;
 
         case WM_DESTROY:
@@ -199,13 +308,21 @@ int RunSaver(HINSTANCE inst) {
     timeBeginPeriod(1);
     Settings s;
     s.Load();
+    applog::Init(s.logFile, L"screen saver /s");
+    LogSystemInfo();
+    LogSettings(s);
     GetCursorPos(&g_startCursor);
     RegisterWindowClass(inst);
 
     // ---- Decide which windows are needed
     std::vector<MonitorDesc> mons = EnumerateMonitors();
     std::vector<MonitorDesc> enabled, disabled;
-    for (const auto& m : mons) (s.IsMonitorDisabled(m.device) ? disabled : enabled).push_back(m);
+    for (const auto& m : mons) {
+        (s.IsMonitorDisabled(m.device) ? disabled : enabled).push_back(m);
+        LOG(L"monitor %ls %ldx%ld at %ld,%ld%ls%ls", m.device.c_str(), m.rect.right - m.rect.left,
+            m.rect.bottom - m.rect.top, m.rect.left, m.rect.top, m.primary ? L" (primary)" : L"",
+            s.IsMonitorDisabled(m.device) ? L" - disabled" : L"");
+    }
     if (enabled.empty() && !mons.empty()) {   // never switch everything off
         enabled.push_back(mons.front());
         disabled.erase(disabled.begin());
@@ -259,7 +376,10 @@ int RunSaver(HINSTANCE inst) {
     // ---- Picture list and renderers
     Playlist playlist;
     std::wstring playlistError;
+    const ULONGLONG scanStart = GetTickCount64();
     playlist.Scan(s.pictureFolder, s.includeSubfolders, playlistError);
+    LOG(L"picture list: %u pictures, scanned in %llu ms%ls%ls", static_cast<unsigned>(playlist.Count()),
+        GetTickCount64() - scanStart, playlistError.empty() ? L"" : L" - ", playlistError.c_str());
     Com<IDWriteFactory> dwrite = CreateDWrite();
     const uint64_t seed = MakeSeed();
     const size_t startIndex =
@@ -279,6 +399,7 @@ int RunSaver(HINSTANCE inst) {
     for (auto& w : wins) {
         if (!w.render || !w.hwnd) continue;
         RendererConfig rc;
+        rc.id          = streamIndex + 1;
         rc.hwnd        = w.hwnd;
         rc.streamIndex = s.monitorMode == MonitorMode::Different ? streamIndex : 0;
         rc.streamCount = streamCount;
@@ -293,23 +414,51 @@ int RunSaver(HINSTANCE inst) {
         }
         auto r = std::make_unique<Renderer>(s, playlist, playlistError, dwrite.Get(), rc);
         SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(r.get()));
+        LOG(L"M%d: window %ldx%ld at %ld,%ld, stream %d/%d%ls", rc.id, w.rect.right - w.rect.left,
+            w.rect.bottom - w.rect.top, w.rect.left, w.rect.top, rc.streamIndex + 1, rc.streamCount,
+            rc.overlays ? L", overlays" : L"");
         r->Start();
         renderers.push_back(std::move(r));
         ++streamIndex;
         firstRender = false;
     }
 
+    // Watchdog for the log file.
+    if (applog::Enabled() && !renderers.empty()) {
+        for (auto& r : renderers) g_watch.push_back(r.get());
+        g_stallReported.assign(g_watch.size(), false);
+        g_loaderReported.assign(g_watch.size(), false);
+        SetTimer(renderers.front() ? wins.front().hwnd : nullptr, kWatchdogTimer, 1000, nullptr);
+    }
+
     MessageLoop();
 
-    // ---- Shutdown
-    for (auto& w : wins)
+    // ---- Shutdown: fast and without blocking
+    const ULONGLONG stopStart = GetTickCount64();
+    if (!wins.empty() && wins.front().hwnd) KillTimer(wins.front().hwnd, kWatchdogTimer);
+    for (auto& w : wins)                       // desktop becomes visible immediately
         if (w.hwnd) ShowWindow(w.hwnd, SW_HIDE);
-    for (auto& r : renderers) r->Stop();
+    std::vector<Renderer*> all;
+    for (auto& r : renderers) {
+        r->SignalStop();                       // all monitors stop in parallel
+        all.push_back(r.get());
+    }
+    const bool stopped = WaitForRenderers(all, 3000);
+    LOG(L"renderers %ls after %llu ms", stopped ? L"stopped" : L"did NOT stop (timeout)", GetTickCount64() - stopStart);
+
     if (s.order == PictureOrder::Sequential && s.resumeSequence && !renderers.empty() && playlist.Count()) {
         const LONG idx = renderers.front()->CurrentListIndex();
         if (idx >= 0)
             Settings::SaveLastIndex(static_cast<DWORD>((static_cast<size_t>(idx) + streamCount) % playlist.Count()));
     }
+    if (!stopped) {
+        // A thread hangs inside the graphics driver: end the process right away
+        // instead of letting the user wait (Windows cleans up all resources).
+        LOG(L"forcing process exit");
+        applog::Shutdown();
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    g_watch.clear();
     for (auto& w : wins)
         if (w.hwnd) {
             SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, 0);
@@ -320,6 +469,8 @@ int RunSaver(HINSTANCE inst) {
     timeEndPeriod(1);
     CoUninitialize();
     if (mutex) CloseHandle(mutex);
+    LOG(L"screen saver ended after %llu ms shutdown", GetTickCount64() - stopStart);
+    applog::Shutdown();
     return 0;
 }
 
@@ -338,9 +489,11 @@ int RunPreview(HINSTANCE inst, HWND parent) {
 
     Settings s;
     s.Load();
+    applog::Init(s.logFile, L"preview /p");
     Playlist playlist;
     std::wstring err;
     if (!playlist.Scan(s.pictureFolder, s.includeSubfolders, err)) err = L"No pictures";
+    LOG(L"preview %ldx%ld, %u pictures", rc.right - rc.left, rc.bottom - rc.top, static_cast<unsigned>(playlist.Count()));
     Com<IDWriteFactory> dwrite = CreateDWrite();
 
     RendererConfig cfg;
@@ -353,11 +506,18 @@ int RunPreview(HINSTANCE inst, HWND parent) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&r));
         r.Start();
         MessageLoop();
+        r.SignalStop();
+        if (!WaitForRenderers({&r}, 3000)) {
+            LOG(L"preview: renderer did not stop - forcing process exit");
+            applog::Shutdown();
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
         if (IsWindow(hwnd)) SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        r.Stop();
     }
     dwrite.Reset();
     CoUninitialize();
+    LOG(L"preview ended");
+    applog::Shutdown();
     return 0;
 }
 
@@ -370,13 +530,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             return RunSaver(inst);
         case RunMode::Preview:
             return RunPreview(inst, cl.hwnd);
-        case RunMode::InstallSystem:
+        case RunMode::InstallSystem: {
             // Elevated helper started by the settings dialog: copy to System32.
-            return install::RunInstallSystem();
+            Settings s;
+            s.Load();
+            applog::Init(s.logFile, L"/installsystem");
+            const int rc = install::RunInstallSystem();
+            LOG(L"install to %ls: %ls (%d)", install::SystemInstallPath().c_str(), rc == 0 ? L"ok" : L"FAILED", rc);
+            applog::Shutdown();
+            return rc;
+        }
         case RunMode::Config: {
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            {
+                Settings s;
+                s.Load();
+                applog::Init(s.logFile, L"settings dialog");
+                LogSystemInfo();
+            }
             HWND parent = (cl.hwnd && IsWindow(cl.hwnd)) ? cl.hwnd : nullptr;
             ShowConfigDialog(inst, parent);
+            LOG(L"settings dialog closed");
+            applog::Shutdown();
             CoUninitialize();
             return 0;
         }

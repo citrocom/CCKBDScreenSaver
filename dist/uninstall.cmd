@@ -8,7 +8,7 @@ rem   1. deactivates it, if it is the active screen saver of the current user
 rem   2. deletes the copy for the current user (%LOCALAPPDATA%\Programs\CCKBDScreenSaver)
 rem   3. deletes the copy for all users in %SystemRoot%\System32
 rem      (asks for administrator rights if necessary)
-rem   4. optionally deletes the settings of the current user
+rem   4. optionally deletes the settings and the log file of the current user
 
 setlocal EnableExtensions
 set "SYSDIR=%SystemRoot%\System32"
@@ -61,10 +61,14 @@ rem --- 4. Settings (optional) ---
 reg query "HKCU\Software\CITRO Computer\CCKBDScreenSaver" >nul 2>&1
 if errorlevel 1 goto :done
 echo.
-choice /c YN /m "Also delete your CCKBDScreenSaver settings"
+choice /c YN /m "Also delete your CCKBDScreenSaver settings and log file"
 if errorlevel 2 goto :done
 reg delete "HKCU\Software\CITRO Computer\CCKBDScreenSaver" /f >nul 2>&1
 echo Settings deleted.
+if exist "%LOCALAPPDATA%\CCKBDScreenSaver" (
+    rd /s /q "%LOCALAPPDATA%\CCKBDScreenSaver" >nul 2>&1
+    echo Log folder deleted.
+)
 
 :done
 echo.

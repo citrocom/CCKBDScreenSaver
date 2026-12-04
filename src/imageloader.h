@@ -39,6 +39,10 @@ struct LoadedImage {
     std::wstring            fileName;        // without path and extension
     std::wstring            dateTaken;       // formatted, empty if unknown
     size_t                  listIndex = 0;
+    // Diagnostics (log file)
+    UINT                    sourceW = 0, sourceH = 0;  // size of the file
+    DWORD                   loadMs = 0;                // decoding time
 };
 
-bool LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const LoadParams& params, LoadedImage& out);
+// Returns S_OK or the HRESULT of the failing WIC call.
+HRESULT LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const LoadParams& params, LoadedImage& out);

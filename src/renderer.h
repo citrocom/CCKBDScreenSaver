@@ -22,6 +22,7 @@
 
 struct RendererConfig {
     HWND     hwnd = nullptr;
+    int      id = 1;              // number used in the log file (M1, M2, ...)
     int      streamIndex = 0;     // 0 .. streamCount-1
     int      streamCount = 1;
     uint64_t seed = 0;
@@ -40,11 +41,20 @@ public:
     Renderer& operator=(const Renderer&) = delete;
 
     bool Start();
-    void Stop();                                    // signals both threads and waits for them
+    void SignalStop();                              // asks both threads to end (does not wait)
+    int  ThreadHandles(HANDLE out[2]) const;        // running thread handles (for waiting)
+    void Stop();                                    // SignalStop + wait (max. 5 s per thread)
 
     LONG CurrentListIndex() const { return currentIndex_; }  // -1 = none yet
     bool Failed() const { return failed_ != 0; }
     const std::wstring& FailText() const { return failText_; }
+    int  Id() const { return cfg_.id; }
+
+    // Watchdog support (log file): time of the last render loop pass and what the
+    // render thread is doing right now; current file of the loader thread.
+    ULONGLONG      LastBeat() const { return static_cast<ULONGLONG>(lastBeat_); }
+    const wchar_t* Phase() const { return phase_; }
+    bool           LoaderBusy(std::wstring& file, ULONGLONG& sinceTick);
 
 private:
     struct Slot {
@@ -69,6 +79,9 @@ private:
     // Loader communication (protected by cs_)
     void RequestSlot(int64_t slot);
     bool TakeResult(LoadedImage& img, int64_t& slot, bool& ok);
+
+    void Beat() { InterlockedExchange64(&lastBeat_, static_cast<LONG64>(GetTickCount64())); }
+    void SetPhase(const wchar_t* p) { phase_ = p; }
 
     // Device dependent resources
     bool CreateDevice(bool software);
@@ -126,8 +139,12 @@ private:
     Com<ID2D1RadialGradientBrush>   irisBrush_;
     Com<ID2D1Layer>                 layer_;
     Com<ID2D1Effect>                blur_;
+    Com<ID2D1Bitmap>                blurPlaceholder_;   // 1x1, replaces the picture as blur input after drawing
     Com<IDWriteTextFormat>          fmtTime_, fmtDate_, fmtInfo_, fmtMsg_;
     UINT                            maxBitmap_ = 4096;
+    double                          refreshHz_ = 60.0;
+    bool                            wasOccluded_ = false;
+    int64_t                         lateLoggedSlot_ = -1;
 
     Slot     cur_, nxt_;
     bool     transitioning_ = false;
@@ -138,6 +155,11 @@ private:
     LoadedImage ready_;
     int64_t  readySlot_ = 0;
     std::wstring errorText_;
+
+    volatile LONG64          lastBeat_ = 0;
+    const wchar_t* volatile  phase_ = L"starting";
+    wchar_t                  loaderFile_[MAX_PATH] = L"";   // protected by cs_
+    ULONGLONG                loaderSince_ = 0;              // protected by cs_
 
     volatile LONG currentIndex_ = -1;
     volatile LONG failed_ = 0;

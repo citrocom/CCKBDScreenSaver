@@ -92,6 +92,7 @@ void Settings::Load() {
     monitorMode      = static_cast<MonitorMode>(ReadDword(key, L"MonitorMode", static_cast<DWORD>(monitorMode)));
     disabledMonitors = ReadString(key, L"DisabledMonitors", disabledMonitors);
     forceSoftware    = ReadDword(key, L"ForceSoftware", forceSoftware) != 0;
+    logFile          = ReadDword(key, L"LogFile", logFile) != 0;
 
     RegCloseKey(key);
     Sanitize();
@@ -133,6 +134,7 @@ void Settings::Save() const {
     WriteDword(key, L"MonitorMode", static_cast<DWORD>(monitorMode));
     WriteString(key, L"DisabledMonitors", disabledMonitors);
     WriteDword(key, L"ForceSoftware", forceSoftware);
+    WriteDword(key, L"LogFile", logFile);
 
     RegCloseKey(key);
 }

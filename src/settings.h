@@ -80,6 +80,9 @@ struct Settings {
     std::wstring disabledMonitors;           // ';' separated GDI device names (\\.\DISPLAY2;...)
     bool         forceSoftware    = false;
 
+    // --- Troubleshooting
+    bool         logFile          = false;   // write %LOCALAPPDATA%\CCKBDScreenSaver\CCKBDScreenSaver.log
+
     void Load();
     void Save() const;
     static void SaveLastIndex(DWORD index);

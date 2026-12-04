@@ -20,8 +20,9 @@ CCKBDScreenSaver is based on the ideas of the discontinued *MotionPicture Screen
 6. [Command line](#6-command-line)
 7. [Building](#7-building)
 8. [Architecture](#8-architecture)
-9. [Testing](#9-testing)
-10. [License](#10-license)
+9. [Troubleshooting and log file](#9-troubleshooting-and-log-file)
+10. [Testing](#10-testing)
+11. [License](#11-license)
 
 ---
 
@@ -80,6 +81,7 @@ The Ken Burns motion continues during the transitions, so movement never stops.
 - Preview in the small monitor picture of the Windows screen saver settings
 - *Test* button in the settings dialog
 - *Install…* button and install / uninstall scripts (see [Installation](#3-installation))
+- Optional log file for troubleshooting (see [Troubleshooting](#9-troubleshooting-and-log-file))
 - Every setting in the settings dialog is explained by a tooltip
 
 ---
@@ -141,7 +143,7 @@ Double-click `uninstall.cmd`. It
 1. deactivates CCKBDScreenSaver if it is your active screen saver,
 2. deletes the copy for the current user (`%LOCALAPPDATA%\Programs\CCKBDScreenSaver`),
 3. deletes the copy in `C:\Windows\System32` (asks for administrator rights),
-4. optionally deletes your settings.
+4. optionally deletes your settings and the log file.
 
 Manually: delete the file(s) listed above. The settings are stored in `HKEY_CURRENT_USER\Software\CITRO Computer\CCKBDScreenSaver`.
 
@@ -203,6 +205,7 @@ All settings are stored per user under
 | Monitor mode | `MonitorMode` | 0 = same picture, 1 = different pictures, 2 = spanning | 0 |
 | Monitor list (unchecked = off) | `DisabledMonitors` (REG_SZ) | `;`-separated device names, e.g. `\\.\DISPLAY2` | empty |
 | Force software rendering | `ForceSoftware` | 0 / 1 | 0 |
+| Write a log file | `LogFile` | 0 / 1 (see [Troubleshooting](#9-troubleshooting-and-log-file)) | 0 |
 
 The **Defaults** button resets everything except the picture folder.
 
@@ -286,6 +289,7 @@ src/
   motion.cpp       Ken Burns motion planning and evaluation
   renderer.cpp     Direct2D rendering, timeline, transitions, overlays
   install.cpp      self-installation (Install... button, /installsystem)
+  log.cpp          optional log file
 dist/
   install.cmd      installation script for the release ZIPs
   uninstall.cmd    uninstallation script for the release ZIPs
@@ -309,13 +313,42 @@ tools/
 
 **Determinism.** Picture order, motion and transition of every slot are derived from `hash(seed, stream, slot)`. This keeps all monitors in sync in the "same picture" mode.
 
-**Device loss.** If the GPU device is lost (driver update, remote desktop), the render target is recreated and the current picture fades in again.
+**Frame pacing.** Presenting a frame normally waits for the display refresh (v-sync). The render loop additionally limits itself to the refresh rate of its monitor, so it never spins, even when the driver does not wait (display off, remote session). Render and loader threads run at the same (normal) priority, so the loader always gets CPU time for the next picture.
+
+**Occlusion.** While Windows reports the window as occluded (display switched off, session locked, window covered), frames are drawn at about 4 per second only. Drawing never stops completely: Windows updates the occlusion state only when a frame is presented.
+
+**Late pictures.** If the next picture is not loaded in time (slow network drive, very large file), the current picture stays on screen and keeps moving (back and forth along its path) until the next one is ready.
+
+**Device loss.** If the GPU device is lost (driver update, remote desktop), the render target is recreated and the current picture fades in again. If hardware rendering cannot be started, it is retried for about 5 seconds before the software renderer is used; after such an automatic fallback, hardware rendering is tried again once per minute.
+
+**Shutdown.** On exit, the windows are hidden at once, all render threads are stopped in parallel, and the main thread keeps processing window messages while it waits (DXGI may send messages to the windows while a render target is released). If a thread does not end within 3 seconds (e.g. stuck in a graphics driver), the process ends immediately.
 
 **Windows 8+ features.** If the render target supports `ID2D1DeviceContext`, the screen saver uses high-quality cubic filtering and the Gaussian blur effect. Without it, it falls back to linear filtering, and the blur transition is not offered.
 
 ---
 
-## 9. Testing
+## 9. Troubleshooting and log file
+
+Enable **Write a log file (troubleshooting)** in the settings dialog. The **Log folder** button opens the folder in Explorer.
+
+- File: `%LOCALAPPDATA%\CCKBDScreenSaver\CCKBDScreenSaver.log` (UTF-8). All processes append to the same file: the screen saver, the preview and the settings dialog.
+- When the file is larger than 5 MB at start, it is renamed to `CCKBDScreenSaver.log.old`, so at most about 10 MB are used.
+- Each line contains the time, process and thread id and the monitor (`M1`, `M2`, ...).
+
+Contents:
+- start: version, architecture, Windows version, settings, monitors, number of pictures and scan time
+- per monitor: render target (size, hardware/software, available features, refresh rate)
+- every loaded picture (size before/after scaling, loading time, detail focus points) and every picture change with its transition
+- pictures that cannot be loaded (with error code), GPU errors, device loss, occlusion state changes, system sleep / resume, display changes
+- once per minute: frame rate, average and maximum frame time
+- **watchdog:** a render thread without progress for more than 5 seconds (with the step it is stuck in, e.g. `present (EndDraw)`), and a loader thread busy with one file for more than 20 seconds
+- exit: reason (key, mouse, other application, ...) and how long the shutdown took
+
+Leave the log file switched off during normal use.
+
+---
+
+## 10. Testing
 
 Both builds (x64 and x86) were tested under Wine 11 (Xvfb) with synthetic test pictures. The tests covered the settings dialog, full-screen mode, preview mode, all monitor modes (with simulated monitors), resume, EXIF orientation, skipping of damaged files, and exit on key press and mouse movement.
 
@@ -336,7 +369,7 @@ CCKBDScreenSaver.scr /s
 
 ---
 
-## 10. License
+## 11. License
 
 Copyright (c) 2026 Markus Debus, CITRO Computer
 

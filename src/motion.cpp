@@ -128,7 +128,11 @@ MotionPlan PlanMotion(const Settings& s, Rng& rng, double imageAspect, double sc
 }
 
 Viewport EvaluateMotion(const MotionPlan& p, double u) {
-    const double t = p.smooth ? SmoothStep(u) : Clamp(u, -0.05, 1.1);
+    // Normally u stays within 0..1 (the next picture has replaced this one at u = 1).
+    // If the next picture is late (slow drive, huge file), the motion does not
+    // freeze but swings smoothly back and forth along its path until it arrives.
+    if (u > 1.0) u = 0.5 + 0.5 * std::cos(3.14159265358979323846 * (u - 1.0));
+    const double t = p.smooth ? SmoothStep(u) : Clamp(u, 0.0, 1.0);
     const double z = std::exp(Lerp(p.start.logZoom, p.end.logZoom, t));
     Viewport v;
     v.w = p.maxW / z;

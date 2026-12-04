@@ -62,6 +62,8 @@
 #define IDC_MON_SPAN         1052
 #define IDC_MONLIST          1053
 #define IDC_SOFTWARE         1054
+#define IDC_LOGFILE          1055
+#define IDC_OPENLOG          1056
 
 // Buttons / info
 #define IDC_ABOUT            1060

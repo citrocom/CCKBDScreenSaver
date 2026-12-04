@@ -5,6 +5,7 @@
 #include "renderer.h"
 #include <d2d1effects.h>
 #include <cwchar>
+#include "log.h"
 
 namespace {
 
@@ -16,6 +17,15 @@ enum TransitionIndex {
 };
 
 const D2D1::Matrix3x2F kIdentity = D2D1::Matrix3x2F::Identity();
+
+const wchar_t* const kTransitionNames[TRANSITION_COUNT] = {
+    L"crossfade", L"dip to black", L"soft wipe", L"push", L"zoom", L"blur", L"iris", L"blinds"};
+
+// Short file name for the log (without folder).
+const wchar_t* ShortName(const std::wstring& path) {
+    const size_t p = path.find_last_of(L'\\');
+    return p == std::wstring::npos ? path.c_str() : path.c_str() + p + 1;
+}
 
 }  // namespace
 
@@ -46,9 +56,28 @@ bool Renderer::Start() {
     return loaderThread_ && renderThread_;
 }
 
-void Renderer::Stop() {
+void Renderer::SignalStop() {
     InterlockedExchange(&quit_, 1);
     if (wakeLoader_) SetEvent(wakeLoader_);
+}
+
+int Renderer::ThreadHandles(HANDLE out[2]) const {
+    int n = 0;
+    if (renderThread_) out[n++] = renderThread_;
+    if (loaderThread_) out[n++] = loaderThread_;
+    return n;
+}
+
+bool Renderer::LoaderBusy(std::wstring& file, ULONGLONG& sinceTick) {
+    EnterCriticalSection(&cs_);
+    const bool busy = loaderFile_[0] != L'\0';
+    if (busy) { file = loaderFile_; sinceTick = loaderSince_; }
+    LeaveCriticalSection(&cs_);
+    return busy;
+}
+
+void Renderer::Stop() {
+    SignalStop();
     if (renderThread_) {
         WaitForSingleObject(renderThread_, 5000);
         CloseHandle(renderThread_);
@@ -94,13 +123,14 @@ bool Renderer::TakeResult(LoadedImage& img, int64_t& slot, bool& ok) {
 
 DWORD Renderer::LoaderLoop() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Normal priority (not below the render thread): the next picture must always get CPU time.
     {
         // Explicitly WIC factory 1: the Windows SDK maps CLSID_WICImagingFactory to
         // factory 2 for Windows 8+ targets, which does not exist on Windows 7.
         Com<IWICImagingFactory> wic;
-        CoCreateInstance(CLSID_WICImagingFactory1, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
-                         reinterpret_cast<void**>(wic.Put()));
+        const HRESULT whr = CoCreateInstance(CLSID_WICImagingFactory1, nullptr, CLSCTX_INPROC_SERVER,
+                                             __uuidof(IWICImagingFactory), reinterpret_cast<void**>(wic.Put()));
+        if (FAILED(whr)) LOG(L"M%d: WIC imaging factory not available (0x%08lX)", cfg_.id, static_cast<unsigned long>(whr));
         Sequence seq(playlist_.Count(), s_.order, cfg_.seed, cfg_.streamIndex, cfg_.streamCount, cfg_.startIndex);
 
         for (;;) {
@@ -122,11 +152,26 @@ DWORD Renderer::LoaderLoop() {
                 for (int attempt = 0; attempt < 25 && !quit_; ++attempt) {
                     used = slot + attempt;
                     const size_t idx = seq.IndexForSlot(used);
-                    if (LoadPicture(wic.Get(), playlist_.Path(idx), prm, img)) {
+                    const std::wstring& path = playlist_.Path(idx);
+                    EnterCriticalSection(&cs_);
+                    wcsncpy(loaderFile_, path.c_str(), MAX_PATH - 1);
+                    loaderFile_[MAX_PATH - 1] = L'\0';
+                    loaderSince_ = GetTickCount64();
+                    LeaveCriticalSection(&cs_);
+                    const HRESULT lhr = LoadPicture(wic.Get(), path, prm, img);
+                    EnterCriticalSection(&cs_);
+                    loaderFile_[0] = L'\0';
+                    LeaveCriticalSection(&cs_);
+                    if (SUCCEEDED(lhr)) {
                         img.listIndex = idx;
                         ok = true;
+                        LOG(L"M%d: loaded #%u '%ls' %ux%u -> %ux%u in %lu ms (%u focus points)", cfg_.id,
+                            static_cast<unsigned>(idx + 1), ShortName(path), img.sourceW, img.sourceH, img.width,
+                            img.height, img.loadMs, static_cast<unsigned>(img.focus.size()));
                         break;
                     }
+                    LOG(L"M%d: cannot load '%ls' (0x%08lX) - skipped", cfg_.id, path.c_str(),
+                        static_cast<unsigned long>(lhr));
                     EnterCriticalSection(&cs_);
                     const bool superseded = reqSlot_ != slot;
                     LeaveCriticalSection(&cs_);
@@ -155,57 +200,110 @@ DWORD Renderer::LoaderLoop() {
 
 DWORD Renderer::RenderLoop() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    // Normal priority on purpose: a render thread with a higher priority than the
+    // loader thread can starve it (then the next picture is never ready).
+    Beat();
+    SetPhase(L"init");
 
     D2D1_FACTORY_OPTIONS opts{};
     HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), &opts,
                                    reinterpret_cast<void**>(factory_.Put()));
+    if (FAILED(hr)) LOG(L"M%d: D2D1CreateFactory failed (0x%08lX)", cfg_.id, static_cast<unsigned long>(hr));
     bool software = s_.forceSoftware;
-    double lastEnd = NowSeconds();
-    int fastFrames = 0;
-    bool noVsync = false;
+    int hardwareFailures = 0;
+    double softwareSince = 0;   // > 0: automatic fallback to software rendering is active
+
+    // Statistics for the log file (one line per minute).
+    double statStart = NowSeconds(), lastEnd = statStart, statSum = 0, statMax = 0;
+    unsigned statFrames = 0;
 
     while (SUCCEEDED(hr) && !quit_) {
         const double frameStart = NowSeconds();
+        Beat();
+        // After an automatic fallback, try hardware rendering again once per minute
+        // (the GPU may only have been unavailable for a moment, e.g. during a driver reset).
+        if (rt_ && softwareSince > 0 && frameStart - softwareSince > 60.0) {
+            LOG(L"M%d: trying hardware rendering again", cfg_.id);
+            DiscardDevice();
+            software = false;
+            softwareSince = 0;
+            hardwareFailures = 0;
+        }
         if (!rt_) {
+            SetPhase(L"create render target");
             if (!CreateDevice(software)) {
                 DiscardDevice();
-                if (!software) { software = true; continue; }   // fall back to the software renderer
+                if (!software) {
+                    // Temporary failures are possible (display waking up, driver reset, remote
+                    // session): retry for about 5 seconds before using the software renderer.
+                    if (++hardwareFailures < 10) {
+                        Sleep(500);
+                        continue;
+                    }
+                    LOG(L"M%d: hardware rendering not available - using the software renderer", cfg_.id);
+                    software = true;
+                    softwareSince = NowSeconds();
+                    continue;
+                }
                 failText_ = L"Direct2D could not be initialized on this monitor.";
+                LOG(L"M%d: %ls", cfg_.id, failText_.c_str());
                 InterlockedExchange(&failed_, 1);
                 InvalidateRect(cfg_.hwnd, nullptr, TRUE);
                 break;
             }
+            if (!software) hardwareFailures = 0;
         }
 
-        if (rt_->CheckWindowState() & D2D1_WINDOW_STATE_OCCLUDED) {
-            Sleep(100);
-            continue;
+        // Windows reports the window as occluded e.g. while the display is switched off,
+        // the session is locked or another window covers it. That state is only updated
+        // when a frame is presented - so drawing must never stop completely (otherwise
+        // the slideshow would stay frozen after the display comes back). While occluded,
+        // frames are drawn at a low rate only.
+        const bool occluded = (rt_->CheckWindowState() & D2D1_WINDOW_STATE_OCCLUDED) != 0;
+        if (occluded != wasOccluded_) {
+            LOG(L"M%d: window %ls", cfg_.id, occluded ? L"occluded (display off, locked or covered) - low frame rate"
+                                                       : L"visible again");
+            wasOccluded_ = occluded;
         }
 
         const double now = NowSeconds();
+        SetPhase(L"update");
         Update(now);
+        SetPhase(L"draw");
         Draw(now);
+        SetPhase(L"present (EndDraw)");
         const HRESULT er = rt_->EndDraw();
-        if (er == static_cast<HRESULT>(D2DERR_RECREATE_TARGET) || FAILED(er)) {
+        if (FAILED(er)) {
+            LOG(L"M%d: EndDraw failed (0x%08lX) - recreating the render target", cfg_.id,
+                static_cast<unsigned long>(er));
             DiscardDevice();
+            Sleep(100);   // no tight loop if the device keeps failing
             continue;
         }
 
-        // Frame pacing: EndDraw normally waits for v-sync. If it does not (some
-        // drivers, remote sessions, Wine), limit to 60 fps; preview runs at 30 fps.
         const double end = NowSeconds();
-        const double frameTime = end - lastEnd;
+        const double ft = end - lastEnd;
         lastEnd = end;
-        if (!noVsync) {
-            if (frameTime < 0.0025) { if (++fastFrames > 30) noVsync = true; }
-            else fastFrames = 0;
+        ++statFrames;
+        statSum += ft;
+        statMax = std::max(statMax, ft);
+        if (end - statStart >= 60.0) {
+            if (!cfg_.preview)
+                LOG(L"M%d: %.1f fps, frame time avg %.1f ms / max %.1f ms (display %.0f Hz)%ls", cfg_.id,
+                    statFrames / (end - statStart), statSum / statFrames * 1000.0, statMax * 1000.0, refreshHz_,
+                    occluded ? L", occluded" : L"");
+            statStart = end;
+            statFrames = 0;
+            statSum = statMax = 0;
         }
-        const double target = cfg_.preview ? 1.0 / 30.0 : (noVsync ? 1.0 / 60.0 : 0.0);
-        if (target > 0) {
-            const double spent = NowSeconds() - frameStart;
-            if (spent < target) Sleep(static_cast<DWORD>((target - spent) * 1000.0));
-        }
+
+        // Frame pacing: EndDraw normally waits for the display refresh (v-sync). If it
+        // returns early (display off, remote session, some drivers), wait here - the
+        // loop must never spin, otherwise it takes the CPU away from the loader thread.
+        SetPhase(L"pacing");
+        const double target = occluded ? 0.25 : (cfg_.preview ? 1.0 / 30.0 : 1.0 / refreshHz_);
+        const double spent = NowSeconds() - frameStart;
+        if (spent < target * 0.85) Sleep(static_cast<DWORD>((target - spent) * 1000.0));
     }
 
     if (FAILED(hr)) {
@@ -214,11 +312,13 @@ DWORD Renderer::RenderLoop() {
         InvalidateRect(cfg_.hwnd, nullptr, TRUE);
     }
 
+    SetPhase(L"release");
     DiscardDevice();
     ready_ = LoadedImage();
     factory_.Reset();
     dwrite_.Reset();
     CoUninitialize();
+    SetPhase(L"finished");
     return 0;
 }
 
@@ -238,7 +338,12 @@ bool Renderer::CreateDevice(bool software) {
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
     const D2D1_HWND_RENDER_TARGET_PROPERTIES hprops =
         D2D1::HwndRenderTargetProperties(cfg_.hwnd, D2D1::SizeU(width_, height_), D2D1_PRESENT_OPTIONS_NONE);
-    if (FAILED(factory_->CreateHwndRenderTarget(&props, &hprops, rt_.Put()))) return false;
+    const HRESULT chr = factory_->CreateHwndRenderTarget(&props, &hprops, rt_.Put());
+    if (FAILED(chr)) {
+        LOG(L"M%d: CreateHwndRenderTarget (%ls, %ux%u) failed (0x%08lX)", cfg_.id, software ? L"software" : L"hardware",
+            width_, height_, static_cast<unsigned long>(chr));
+        return false;
+    }
 
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt_.As(dc_);  // optional: high quality interpolation and effects (Windows 8 and newer)
@@ -263,10 +368,31 @@ bool Renderer::CreateDevice(bool software) {
         const UINT32 border = D2D1_BORDER_MODE_HARD;
         blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_PROPERTY_TYPE_ENUM,
                         reinterpret_cast<const BYTE*>(&border), sizeof(border));
+        const UINT32 black = 0;
+        if (FAILED(rt_->CreateBitmap(D2D1::SizeU(1, 1), &black, 4,
+                                     D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                                              D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                     blurPlaceholder_.Put())))
+            blur_.Reset();   // without the placeholder the blur transition is not used
     }
 
     maxBitmap_ = rt_->GetMaximumBitmapSize();
     CreateTextFormats();
+
+    // Refresh rate of the monitor (for frame pacing).
+    refreshHz_ = 60.0;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(MonitorFromWindow(cfg_.hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            refreshHz_ = Clamp(static_cast<double>(dm.dmDisplayFrequency), 24.0, 500.0);
+    }
+    wasOccluded_ = false;
+    LOG(L"M%d: render target %ux%u, %ls, device context %ls, blur %ls, max. bitmap %u, %.0f Hz", cfg_.id, width_,
+        height_, software ? L"software" : L"hardware", dc_ ? L"yes" : L"no", blur_ ? L"yes" : L"no", maxBitmap_,
+        refreshHz_);
 
     LoadParams prm;
     prm.screenW        = width_;
@@ -321,6 +447,7 @@ void Renderer::DiscardDevice() {
     ready_ = LoadedImage();
 
     blur_.Reset();
+    blurPlaceholder_.Reset();
     layer_.Reset();
     irisBrush_.Reset();
     wipeBrush_.Reset();
@@ -356,7 +483,13 @@ bool Renderer::MakeSlot(Slot& sl, LoadedImage& img, int64_t slot, double now) {
     sl.slot = slot;
     sl.info = std::move(img);
     if (!sl.info.bitmap) return false;
-    if (FAILED(rt_->CreateBitmapFromWicBitmap(sl.info.bitmap.Get(), nullptr, sl.bitmap.Put()))) return false;
+    SetPhase(L"upload bitmap");
+    const HRESULT bhr = rt_->CreateBitmapFromWicBitmap(sl.info.bitmap.Get(), nullptr, sl.bitmap.Put());
+    if (FAILED(bhr)) {
+        LOG(L"M%d: cannot create GPU bitmap %ux%u for '%ls' (0x%08lX) - skipped", cfg_.id, sl.info.width,
+            sl.info.height, sl.info.fileName.c_str(), static_cast<unsigned long>(bhr));
+        return false;
+    }
     if (sl.info.background)
         rt_->CreateBitmapFromWicBitmap(sl.info.background.Get(), nullptr, sl.background.Put());
     // The pixels now live on the GPU - free the system memory copy.
@@ -409,6 +542,8 @@ void Renderer::Update(double now) {
         if (haveReady_) {
             haveReady_ = false;
             if (MakeSlot(cur_, ready_, readySlot_, now)) {
+                LOG(L"M%d: showing #%u '%ls' (slot %lld)", cfg_.id, static_cast<unsigned>(cur_.info.listIndex + 1),
+                    cur_.info.fileName.c_str(), static_cast<long long>(cur_.slot));
                 cur_.first = true;
                 InterlockedExchange(&currentIndex_, static_cast<LONG>(cur_.info.listIndex));
                 RequestSlot(cur_.slot + 1);
@@ -423,9 +558,25 @@ void Renderer::Update(double now) {
     if (!transitioning_) {
         if (now >= cur_.tStart + transitionSec_ + displaySec_ && haveReady_) {
             haveReady_ = false;
-            if (MakeSlot(nxt_, ready_, readySlot_, now)) transitioning_ = true;
-            else RequestSlot(readySlot_ + 1);
+            if (MakeSlot(nxt_, ready_, readySlot_, now)) {
+                transitioning_ = true;
+                LOG(L"M%d: next #%u '%ls' (slot %lld), transition %ls", cfg_.id,
+                    static_cast<unsigned>(nxt_.info.listIndex + 1), nxt_.info.fileName.c_str(),
+                    static_cast<long long>(nxt_.slot), kTransitionNames[nxt_.transition]);
+            } else {
+                RequestSlot(readySlot_ + 1);
+            }
             ready_ = LoadedImage();
+        } else if (!haveReady_ && now >= cur_.tStart + transitionSec_ + displaySec_ + 2.0 &&
+                   lateLoggedSlot_ != cur_.slot && applog::Enabled()) {
+            lateLoggedSlot_ = cur_.slot;
+            std::wstring file;
+            ULONGLONG since = 0;
+            if (LoaderBusy(file, since))
+                LOG(L"M%d: next picture is late - loader busy with '%ls' for %.1f s", cfg_.id, file.c_str(),
+                    (GetTickCount64() - since) / 1000.0);
+            else
+                LOG(L"M%d: next picture is late - loader idle", cfg_.id);
         }
     } else if (now >= nxt_.tStart + transitionSec_) {
         cur_ = std::move(nxt_);
@@ -526,6 +677,9 @@ void Renderer::DrawFrame(const Slot& sl, double now, float opacity, const D2D1::
         dc_->SetTransform(D2D1::Matrix3x2F::Scale(static_cast<float>(sl.plan.drawAspect) / px.width, 1.0f / px.height) *
                           kenBurns * extra);
         dc_->DrawImage(out.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        // Do not keep the picture alive after it is gone (a 1x1 placeholder instead of
+        // nullptr - some Direct2D implementations do not accept a null input).
+        blur_->SetInput(0, blurPlaceholder_.Get(), FALSE);
     } else {
         rt_->SetTransform(kenBurns * extra);
         DrawBitmapQ(sl.bitmap.Get(), dest, op);

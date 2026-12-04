@@ -9,8 +9,10 @@
 
 namespace {
 
-// Maximum number of pixels of a decoded picture (~144 MB at 32 bpp).
-constexpr double kMaxPixels = 36.0e6;
+// Maximum number of pixels of a decoded picture (~96 MB at 32 bpp). Two pictures per
+// monitor are on the GPU at the same time, so this keeps the video memory usage moderate
+// even with several 4K monitors and integrated graphics.
+constexpr double kMaxPixels = 24.0e6;
 
 WICBitmapTransformOptions OrientationToTransform(int orientation) {
     switch (orientation) {
@@ -173,18 +175,23 @@ std::vector<FocusPoint> ComputeFocus(const std::vector<BYTE>& px, UINT w, UINT h
 
 }  // namespace
 
-bool LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const LoadParams& prm, LoadedImage& out) {
+HRESULT LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const LoadParams& prm, LoadedImage& out) {
     out = LoadedImage();
+    const ULONGLONG t0 = GetTickCount64();
+    HRESULT hr;
 
     Com<IWICBitmapDecoder> decoder;
-    if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                  WICDecodeMetadataCacheOnDemand, decoder.Put())))
-        return false;
+    if (FAILED(hr = factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                       WICDecodeMetadataCacheOnDemand, decoder.Put())))
+        return hr;
     Com<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.Put()))) return false;
+    if (FAILED(hr = decoder->GetFrame(0, frame.Put()))) return hr;
 
     UINT w = 0, h = 0;
-    if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) return false;
+    if (FAILED(hr = frame->GetSize(&w, &h))) return hr;
+    if (w == 0 || h == 0) return WINCODEC_ERR_BADIMAGE;
+    out.sourceW = w;
+    out.sourceH = h;
 
     int orientation = 1;
     ReadMetadata(frame.Get(), orientation, out.dateTaken);
@@ -217,8 +224,8 @@ bool LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const Lo
     frame.As(src);
     if (sw != w || sh != h) {
         Com<IWICBitmapScaler> scaler;
-        if (FAILED(factory->CreateBitmapScaler(scaler.Put()))) return false;
-        if (FAILED(scaler->Initialize(src.Get(), sw, sh, WICBitmapInterpolationModeFant))) return false;
+        if (FAILED(hr = factory->CreateBitmapScaler(scaler.Put()))) return hr;
+        if (FAILED(hr = scaler->Initialize(src.Get(), sw, sh, WICBitmapInterpolationModeFant))) return hr;
         scaler.As(src);
     }
     if (orientation != 1) {
@@ -228,11 +235,12 @@ bool LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const Lo
             rot.As(src);
     }
     Com<IWICFormatConverter> conv;
-    if (FAILED(factory->CreateFormatConverter(conv.Put()))) return false;
-    if (FAILED(conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                WICBitmapPaletteTypeCustom)))
-        return false;
-    if (FAILED(factory->CreateBitmapFromSource(conv.Get(), WICBitmapCacheOnLoad, out.bitmap.Put()))) return false;
+    if (FAILED(hr = factory->CreateFormatConverter(conv.Put()))) return hr;
+    if (FAILED(hr = conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom)))
+        return hr;
+    // Decoding happens here (WICBitmapCacheOnLoad).
+    if (FAILED(hr = factory->CreateBitmapFromSource(conv.Get(), WICBitmapCacheOnLoad, out.bitmap.Put()))) return hr;
     out.bitmap->GetSize(&out.width, &out.height);
     if (out.width && out.height) out.aspect = static_cast<double>(out.width) / out.height;
 
@@ -262,5 +270,6 @@ bool LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const Lo
     const size_t dot = name.find_last_of(L'.');
     if (dot != std::wstring::npos && dot > 0) name.resize(dot);
     out.fileName = name;
-    return true;
+    out.loadMs = static_cast<DWORD>(GetTickCount64() - t0);
+    return S_OK;
 }

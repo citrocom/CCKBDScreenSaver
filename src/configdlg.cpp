@@ -10,6 +10,9 @@
 #include "../res/resource.h"
 #include "common.h"
 #include "install.h"
+#include "log.h"
+#include <shellapi.h>
+#include <shlobj.h>
 #include "monitors.h"
 #include "settings.h"
 #include "version.h"
@@ -104,6 +107,11 @@ const TipText kTips[] = {
                   L"Unchecked monitors stay black."},
     {IDC_SOFTWARE, L"Draws without the graphics card. Only for troubleshooting,\n"
                    L"e.g. with faulty graphics drivers - much slower."},
+    {IDC_LOGFILE, L"Writes a log file for troubleshooting: start, monitors, loaded pictures with loading "
+                  L"times, errors, graphics device events, frame rate (once per minute) and threads that hang.\n"
+                  L"File: %LOCALAPPDATA%\\CCKBDScreenSaver\\CCKBDScreenSaver.log (max. about 5 MB, then the "
+                  L"previous file is kept as .log.old). Leave it off during normal use."},
+    {IDC_OPENLOG, L"Opens the folder with the log file in Explorer."},
 
     // Buttons
     {IDC_DEFAULTS, L"Resets all settings to their default values (the picture folder is kept)."},
@@ -229,6 +237,7 @@ void SetControls(HWND dlg, const DialogState& st, const Settings& s) {
     for (size_t i = 0; i < st.monitors.size(); ++i)
         ListView_SetCheckState(lv, static_cast<int>(i), !s.IsMonitorDisabled(st.monitors[i].device));
     SetCheck(dlg, IDC_SOFTWARE, s.forceSoftware);
+    SetCheck(dlg, IDC_LOGFILE, s.logFile);
 }
 
 void GetControls(HWND dlg, const DialogState& st, Settings& s) {
@@ -280,6 +289,7 @@ void GetControls(HWND dlg, const DialogState& st, Settings& s) {
         }
     }
     s.forceSoftware = GetCheck(dlg, IDC_SOFTWARE);
+    s.logFile = GetCheck(dlg, IDC_LOGFILE);
     s.Sanitize();
 }
 
@@ -431,6 +441,12 @@ INT_PTR CALLBACK ConfigDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDC_BROWSE:
                     BrowseForFolder(dlg);
                     return TRUE;
+                case IDC_OPENLOG: {
+                    const std::wstring folder = applog::Folder();
+                    SHCreateDirectoryExW(dlg, folder.c_str(), nullptr);
+                    ShellExecuteW(dlg, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    return TRUE;
+                }
                 case IDC_DEFAULTS: {
                     Settings d = Settings::Defaults();
                     wchar_t buf[MAX_PATH * 2] = L"";
