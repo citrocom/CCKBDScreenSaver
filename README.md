@@ -338,11 +338,11 @@ Enable **Write a log file (troubleshooting)** in the settings dialog. The **Log 
 Contents:
 - start: version, architecture, Windows version, settings, monitors, number of pictures and scan time
 - per monitor: render target (size, hardware/software, available features, refresh rate)
-- every loaded picture (size before/after scaling, loading time, detail focus points) and every picture change with its transition
-- pictures that cannot be loaded (with error code), GPU errors, device loss, occlusion state changes, system sleep / resume, display changes
+- every loaded picture (size before/after scaling, EXIF rotation, loading time, detail focus points) and every picture change with its transition
+- pictures that cannot be loaded (with error code), GPU errors, device loss, occlusion state changes, system sleep / resume, display off / on, session lock / unlock, logoff / shutdown, display changes
 - once per minute: frame rate, average and maximum frame time
 - **watchdog:** a render thread without progress for more than 5 seconds (with the step it is stuck in, e.g. `present (EndDraw)`), and a loader thread busy with one file for more than 20 seconds
-- exit: reason (key, mouse, other application, ...) and how long the shutdown took
+- exit: reason (key, mouse, other application, ...), how long the shutdown took and - if the process had to be ended without waiting - which file a loader thread was still busy with
 
 Leave the log file switched off during normal use.
 

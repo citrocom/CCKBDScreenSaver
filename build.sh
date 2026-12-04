@@ -39,7 +39,7 @@ build_arch() {
         src/main.cpp src/settings.cpp src/monitors.cpp src/playlist.cpp src/motion.cpp \
         src/imageloader.cpp src/renderer.cpp src/configdlg.cpp src/install.cpp src/log.cpp "$out/resources.o" \
         -o "$out/CCKBDScreenSaver.scr" "${extra[@]}" \
-        -ld2d1 -ldwrite -lwindowscodecs -lole32 -loleaut32 -luuid -lcomctl32 -lshell32 -lshlwapi -lwinmm
+        -ld2d1 -ldwrite -lwindowscodecs -lole32 -loleaut32 -luuid -lcomctl32 -lshell32 -lshlwapi -lwinmm -lwtsapi32
 
     echo "Built: $out/CCKBDScreenSaver.scr"
 }

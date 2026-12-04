@@ -228,19 +228,27 @@ HRESULT LoadPicture(IWICImagingFactory* factory, const std::wstring& path, const
         if (FAILED(hr = scaler->Initialize(src.Get(), sw, sh, WICBitmapInterpolationModeFant))) return hr;
         scaler.As(src);
     }
-    if (orientation != 1) {
-        Com<IWICBitmapFlipRotator> rot;
-        if (SUCCEEDED(factory->CreateBitmapFlipRotator(rot.Put())) &&
-            SUCCEEDED(rot->Initialize(src.Get(), OrientationToTransform(orientation))))
-            rot.As(src);
-    }
     Com<IWICFormatConverter> conv;
     if (FAILED(hr = factory->CreateFormatConverter(conv.Put()))) return hr;
     if (FAILED(hr = conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
                                      WICBitmapPaletteTypeCustom)))
         return hr;
-    // Decoding happens here (WICBitmapCacheOnLoad).
+    // Decoding happens here (WICBitmapCacheOnLoad): one sequential pass over the file.
     if (FAILED(hr = factory->CreateBitmapFromSource(conv.Get(), WICBitmapCacheOnLoad, out.bitmap.Put()))) return hr;
+
+    // EXIF orientation: rotate the picture that is already decoded in memory.
+    // Important: a flip/rotator placed directly on the decoder (or on the scaler) reads
+    // the source column by column, which makes the JPEG decoder decompress the whole
+    // file again for every line of the result - minutes for a 12 MP photo.
+    if (orientation != 1) {
+        Com<IWICBitmapFlipRotator> rot;
+        Com<IWICBitmap> rotated;
+        if (SUCCEEDED(factory->CreateBitmapFlipRotator(rot.Put())) &&
+            SUCCEEDED(rot->Initialize(out.bitmap.Get(), OrientationToTransform(orientation))) &&
+            SUCCEEDED(factory->CreateBitmapFromSource(rot.Get(), WICBitmapCacheOnLoad, rotated.Put())))
+            out.bitmap = rotated;
+    }
+    out.orientation = orientation;
     out.bitmap->GetSize(&out.width, &out.height);
     if (out.width && out.height) out.aspect = static_cast<double>(out.width) / out.height;
 

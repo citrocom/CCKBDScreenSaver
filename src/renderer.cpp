@@ -165,9 +165,10 @@ DWORD Renderer::LoaderLoop() {
                     if (SUCCEEDED(lhr)) {
                         img.listIndex = idx;
                         ok = true;
-                        LOG(L"M%d: loaded #%u '%ls' %ux%u -> %ux%u in %lu ms (%u focus points)", cfg_.id,
+                        LOG(L"M%d: loaded #%u '%ls' %ux%u -> %ux%u%ls in %lu ms (%u focus points)", cfg_.id,
                             static_cast<unsigned>(idx + 1), ShortName(path), img.sourceW, img.sourceH, img.width,
-                            img.height, img.loadMs, static_cast<unsigned>(img.focus.size()));
+                            img.height, img.orientation != 1 ? L" (EXIF rotated)" : L"", img.loadMs,
+                            static_cast<unsigned>(img.focus.size()));
                         break;
                     }
                     LOG(L"M%d: cannot load '%ls' (0x%08lX) - skipped", cfg_.id, path.c_str(),

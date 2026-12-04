@@ -41,6 +41,7 @@ struct LoadedImage {
     size_t                  listIndex = 0;
     // Diagnostics (log file)
     UINT                    sourceW = 0, sourceH = 0;  // size of the file
+    int                     orientation = 1;           // EXIF orientation (1 = none)
     DWORD                   loadMs = 0;                // decoding time
 };
 

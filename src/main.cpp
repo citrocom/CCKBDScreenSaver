@@ -14,6 +14,7 @@
 #include <dwrite.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <wtsapi32.h>
 #include <cstdlib>
 #include <cwctype>
 #include <memory>
@@ -44,6 +45,9 @@ struct CommandLine {
 bool  g_preview = false;
 bool  g_exiting = false;
 POINT g_startCursor{};
+
+// GUID_CONSOLE_DISPLAY_STATE {6FE69556-704A-47A0-8F24-C28D936FDA47}: display off / on / dimmed.
+const GUID kGuidConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 // Watchdog (log file only): detects render/loader threads that make no progress.
 constexpr UINT_PTR      kWatchdogTimer = 1;
@@ -113,17 +117,12 @@ void CheckRenderers() {
     }
 }
 
-// Waits until all renderer threads have ended, while still processing window
+// Waits until the given threads have ended, while still processing window
 // messages: Direct2D/DXGI may send messages to the windows (which belong to this
 // thread) while a render target is released - not pumping would block both sides.
 // Returns false if threads are still running after 'timeoutMs'.
-bool WaitForRenderers(const std::vector<Renderer*>& renderers, DWORD timeoutMs) {
-    std::vector<HANDLE> handles;
-    for (Renderer* r : renderers) {
-        HANDLE h[2];
-        const int n = r->ThreadHandles(h);
-        handles.insert(handles.end(), h, h + n);
-    }
+bool WaitForThreads(std::vector<HANDLE> handles, DWORD timeoutMs) {
+    handles.erase(std::remove(handles.begin(), handles.end(), static_cast<HANDLE>(nullptr)), handles.end());
     const ULONGLONG deadline = GetTickCount64() + timeoutMs;
     while (!handles.empty()) {
         const ULONGLONG now = GetTickCount64();
@@ -146,6 +145,34 @@ bool WaitForRenderers(const std::vector<Renderer*>& renderers, DWORD timeoutMs) 
         }
     }
     return true;
+}
+
+// Stops all renderers quickly:
+//  1. render threads (they own the GPU resources) are awaited, max. 3 s
+//  2. loader threads get a short moment only - a loader that is just decoding a
+//     file cannot be interrupted and owns nothing that needs cleaning up.
+// Returns false if the process should be ended right away (threads still busy).
+bool StopRenderers(const std::vector<Renderer*>& renderers) {
+    std::vector<HANDLE> renderThreads, loaderThreads;
+    for (Renderer* r : renderers) {
+        r->SignalStop();
+        renderThreads.push_back(r->RenderThread());
+        loaderThreads.push_back(r->LoaderThread());
+    }
+    const ULONGLONG start = GetTickCount64();
+    const bool rendersDone = WaitForThreads(renderThreads, 3000);
+    const bool loadersDone = WaitForThreads(loaderThreads, 250);
+    LOG(L"render threads %ls, loader threads %ls (%llu ms)", rendersDone ? L"stopped" : L"did NOT stop (timeout)",
+        loadersDone ? L"stopped" : L"still busy", GetTickCount64() - start);
+    if (!loadersDone && applog::Enabled()) {
+        for (Renderer* r : renderers) {
+            std::wstring file;
+            ULONGLONG since = 0;
+            if (r->LoaderBusy(file, since))
+                LOG(L"M%d: loader still busy with '%ls' for %.1f s", r->Id(), file.c_str(), (GetTickCount64() - since) / 1000.0);
+        }
+    }
+    return rendersDone && loadersDone;
 }
 
 void LogSystemInfo() {
@@ -206,7 +233,32 @@ LRESULT CALLBACK SaverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_POWERBROADCAST:
             if (wp == PBT_APMSUSPEND) LOG(L"system goes to sleep");
             else if (wp == PBT_APMRESUMEAUTOMATIC) LOG(L"system resumed from sleep");
+            else if (wp == PBT_POWERSETTINGCHANGE && lp) {
+                const auto* ps = reinterpret_cast<const POWERBROADCAST_SETTING*>(lp);
+                if (IsEqualGUID(ps->PowerSetting, kGuidConsoleDisplayState) && ps->DataLength >= sizeof(DWORD)) {
+                    const DWORD state = *reinterpret_cast<const DWORD*>(ps->Data);
+                    LOG(L"display %ls", state == 0 ? L"switched off" : state == 1 ? L"switched on" : L"dimmed");
+                }
+            }
+            return TRUE;
+
+        case WM_WTSSESSION_CHANGE: {
+            const wchar_t* what = nullptr;
+            switch (wp) {
+                case WTS_SESSION_LOCK:          what = L"session locked"; break;
+                case WTS_SESSION_UNLOCK:        what = L"session unlocked"; break;
+                case WTS_CONSOLE_CONNECT:       what = L"console connected"; break;
+                case WTS_CONSOLE_DISCONNECT:    what = L"console disconnected"; break;
+                case WTS_REMOTE_CONNECT:        what = L"remote session connected"; break;
+                case WTS_REMOTE_DISCONNECT:     what = L"remote session disconnected"; break;
+            }
+            if (what) LOG(L"%ls", what);
             break;
+        }
+
+        case WM_QUERYENDSESSION:
+            LOG(L"Windows is logging off or shutting down");
+            return TRUE;
 
         case WM_DISPLAYCHANGE:
             LOG(L"display settings changed: %ux%u, %u bpp", LOWORD(lp), HIWORD(lp), static_cast<unsigned>(wp));
@@ -423,6 +475,15 @@ int RunSaver(HINSTANCE inst) {
         firstRender = false;
     }
 
+    // Power and session events for the log file (display off/on, lock/unlock).
+    HPOWERNOTIFY powerNotify = nullptr;
+    bool sessionNotify = false;
+    if (applog::Enabled() && !wins.empty() && wins.front().hwnd) {
+        powerNotify = RegisterPowerSettingNotification(wins.front().hwnd, &kGuidConsoleDisplayState,
+                                                       DEVICE_NOTIFY_WINDOW_HANDLE);
+        sessionNotify = WTSRegisterSessionNotification(wins.front().hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE;
+    }
+
     // Watchdog for the log file.
     if (applog::Enabled() && !renderers.empty()) {
         for (auto& r : renderers) g_watch.push_back(r.get());
@@ -435,16 +496,16 @@ int RunSaver(HINSTANCE inst) {
 
     // ---- Shutdown: fast and without blocking
     const ULONGLONG stopStart = GetTickCount64();
-    if (!wins.empty() && wins.front().hwnd) KillTimer(wins.front().hwnd, kWatchdogTimer);
+    if (!wins.empty() && wins.front().hwnd) {
+        KillTimer(wins.front().hwnd, kWatchdogTimer);
+        if (sessionNotify) WTSUnRegisterSessionNotification(wins.front().hwnd);
+    }
+    if (powerNotify) UnregisterPowerSettingNotification(powerNotify);
     for (auto& w : wins)                       // desktop becomes visible immediately
         if (w.hwnd) ShowWindow(w.hwnd, SW_HIDE);
     std::vector<Renderer*> all;
-    for (auto& r : renderers) {
-        r->SignalStop();                       // all monitors stop in parallel
-        all.push_back(r.get());
-    }
-    const bool stopped = WaitForRenderers(all, 3000);
-    LOG(L"renderers %ls after %llu ms", stopped ? L"stopped" : L"did NOT stop (timeout)", GetTickCount64() - stopStart);
+    for (auto& r : renderers) all.push_back(r.get());
+    const bool stopped = StopRenderers(all);   // all monitors stop in parallel
 
     if (s.order == PictureOrder::Sequential && s.resumeSequence && !renderers.empty() && playlist.Count()) {
         const LONG idx = renderers.front()->CurrentListIndex();
@@ -452,9 +513,9 @@ int RunSaver(HINSTANCE inst) {
             Settings::SaveLastIndex(static_cast<DWORD>((static_cast<size_t>(idx) + streamCount) % playlist.Count()));
     }
     if (!stopped) {
-        // A thread hangs inside the graphics driver: end the process right away
-        // instead of letting the user wait (Windows cleans up all resources).
-        LOG(L"forcing process exit");
+        // A thread is still busy (graphics driver, decoding a file): end the process
+        // right away instead of letting the user wait (Windows cleans up everything).
+        LOG(L"ending the process without waiting for busy threads");
         applog::Shutdown();
         TerminateProcess(GetCurrentProcess(), 0);
     }
@@ -506,9 +567,8 @@ int RunPreview(HINSTANCE inst, HWND parent) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&r));
         r.Start();
         MessageLoop();
-        r.SignalStop();
-        if (!WaitForRenderers({&r}, 3000)) {
-            LOG(L"preview: renderer did not stop - forcing process exit");
+        if (!StopRenderers({&r})) {
+            LOG(L"preview: ending the process without waiting for busy threads");
             applog::Shutdown();
             TerminateProcess(GetCurrentProcess(), 0);
         }

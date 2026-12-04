@@ -36,7 +36,7 @@ target_compile_definitions(CCKBDScreenSaver PRIVATE
 target_include_directories(CCKBDScreenSaver PRIVATE src res)
 
 target_link_libraries(CCKBDScreenSaver PRIVATE
-    d2d1 dwrite windowscodecs ole32 oleaut32 uuid comctl32 shell32 shlwapi winmm)
+    d2d1 dwrite windowscodecs ole32 oleaut32 uuid comctl32 shell32 shlwapi winmm wtsapi32)
 
 if(MSVC)
     target_compile_options(CCKBDScreenSaver PRIVATE /W4 /utf-8)

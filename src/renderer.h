@@ -43,6 +43,8 @@ public:
     bool Start();
     void SignalStop();                              // asks both threads to end (does not wait)
     int  ThreadHandles(HANDLE out[2]) const;        // running thread handles (for waiting)
+    HANDLE RenderThread() const { return renderThread_; }
+    HANDLE LoaderThread() const { return loaderThread_; }
     void Stop();                                    // SignalStop + wait (max. 5 s per thread)
 
     LONG CurrentListIndex() const { return currentIndex_; }  // -1 = none yet
