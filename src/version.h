@@ -11,12 +11,12 @@
 #pragma once
 
 #define APP_VER_MAJOR 1
-#define APP_VER_MINOR 1
+#define APP_VER_MINOR 2
 #define APP_VER_PATCH 0
 #define APP_VER_BUILD 0
 
-#define APP_VERSION_STR   "1.1.0.0"
-#define APP_VERSION_SHORT "1.1.0"
+#define APP_VERSION_STR   "1.2.0.0"
+#define APP_VERSION_SHORT "1.2.0"
 
 #define APP_NAME         "CCKBDScreenSaver"
 #define APP_DESCRIPTION  "CCKBDScreenSaver - Ken Burns slideshow screen saver"

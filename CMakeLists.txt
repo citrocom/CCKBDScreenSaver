@@ -24,6 +24,7 @@ add_executable(CCKBDScreenSaver WIN32
     src/imageloader.cpp
     src/renderer.cpp
     src/configdlg.cpp
+    src/install.cpp
     res/CCKBDScreenSaver.rc)
 
 set_target_properties(CCKBDScreenSaver PROPERTIES SUFFIX ".scr")

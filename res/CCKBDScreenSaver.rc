@@ -57,7 +57,7 @@ END
 // ---------------------------------------------------------------------------
 // Settings dialog
 // ---------------------------------------------------------------------------
-IDD_CONFIG DIALOGEX 0, 0, 470, 304
+IDD_CONFIG DIALOGEX 0, 0, 470, 314
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "CCKBDScreenSaver Settings"
 FONT 9, "Segoe UI", 400, 0, 0x1
@@ -144,7 +144,8 @@ BEGIN
     AUTOCHECKBOX    "Force software rendering (troubleshooting)", IDC_SOFTWARE, 247, 265, 209, 10
 
     // ---------------- Bottom
-    LTEXT           "", IDC_ABOUT, 7, 284, 230, 18
+    LTEXT           "", IDC_ABOUT, 7, 283, 183, 28
+    PUSHBUTTON      "&Install...", IDC_INSTALL, 194, 284, 50, 14
     PUSHBUTTON      "&Defaults", IDC_DEFAULTS, 248, 284, 50, 14
     PUSHBUTTON      "&Test", IDC_TEST, 302, 284, 50, 14
     DEFPUSHBUTTON   "OK", IDOK, 356, 284, 50, 14

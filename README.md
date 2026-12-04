@@ -79,6 +79,7 @@ The Ken Burns motion continues during the transitions, so movement never stops.
 - Automatic fallback to the software renderer if hardware rendering is not available. Software rendering can also be forced for troubleshooting.
 - Preview in the small monitor picture of the Windows screen saver settings
 - *Test* button in the settings dialog
+- *Install…* button and install / uninstall scripts (see [Installation](#3-installation))
 - Every setting in the settings dialog is explained by a tooltip
 
 ---
@@ -107,12 +108,42 @@ Further requirements:
 
 ## 3. Installation
 
-1. Copy `CCKBDScreenSaver.scr` of the matching build (`bin/x64` or `bin/x86`, see [Requirements](#2-requirements)) to `C:\Windows\System32` (administrator rights required).
-   Alternatively, right-click the file in Explorer and choose **Install**.
-2. Open *Settings → Personalization → Lock screen → Screen saver* (Windows 7: *Control Panel → Personalization → Screen Saver*), or run `control desk.cpl,,@screensaver`.
-3. Select **CCKBDScreenSaver**, click **Settings…** and choose your picture folder.
+Download the release ZIP of the matching build (x64 or x86, see [Requirements](#2-requirements)) and extract it. Then use one of the following methods.
 
-**Uninstall:** delete the file from `C:\Windows\System32`. The settings are stored in `HKEY_CURRENT_USER\Software\CITRO Computer\CCKBDScreenSaver` and can be deleted there.
+### a) install.cmd (recommended)
+
+Double-click `install.cmd` in the extracted folder. It
+1. asks for administrator rights and copies `CCKBDScreenSaver.scr` to `C:\Windows\System32` (available for all users),
+2. sets CCKBDScreenSaver as your active screen saver and opens the Windows screen saver settings.
+
+In the settings, click **Settings…** and choose your picture folder.
+
+### b) Install button in the settings dialog
+
+Double-click `CCKBDScreenSaver.scr` (or right-click → **Configure**). As long as the screen saver is started from a place where it is not installed (e.g. the desktop or the download folder), the settings dialog shows an **Install…** button. It offers two options:
+
+| Option | Location | Administrator rights |
+|---|---|---|
+| For all users | `C:\Windows\System32\CCKBDScreenSaver.scr` | required (UAC prompt) |
+| Only for me | `%LOCALAPPDATA%\Programs\CCKBDScreenSaver\CCKBDScreenSaver.scr` | not required |
+
+The current settings are saved first. After copying, CCKBDScreenSaver is set as your active screen saver and the Windows screen saver settings open. Afterwards, the downloaded file can be deleted.
+
+### c) Manually
+
+Copy `CCKBDScreenSaver.scr` to `C:\Windows\System32` (administrator rights required). Then open *Settings → Personalization → Lock screen → Screen saver* (Windows 7: *Control Panel → Personalization → Screen Saver*), or run `control desk.cpl,,@screensaver`, and select **CCKBDScreenSaver**.
+
+> **Note on "Install" in the context menu:** Windows' own **Install** command (right-click on a `.scr` file) does **not** copy the file. It only registers the file *at its current location* as the active screen saver. The screen saver then runs from there, e.g. from the desktop, and stops working as soon as that file is moved or deleted. Use one of the methods above instead.
+
+### Uninstall
+
+Double-click `uninstall.cmd`. It
+1. deactivates CCKBDScreenSaver if it is your active screen saver,
+2. deletes the copy for the current user (`%LOCALAPPDATA%\Programs\CCKBDScreenSaver`),
+3. deletes the copy in `C:\Windows\System32` (asks for administrator rights),
+4. optionally deletes your settings.
+
+Manually: delete the file(s) listed above. The settings are stored in `HKEY_CURRENT_USER\Software\CITRO Computer\CCKBDScreenSaver`.
 
 **Code signing:** the build is not signed. For distribution, sign `CCKBDScreenSaver.scr` like any executable (e.g. with `signtool`).
 
@@ -197,6 +228,7 @@ Disabled monitors stay black. If every monitor is disabled, the first monitor is
 | `/c` or `/c:<hwnd>` or no argument | Settings dialog |
 | `/p <hwnd>` | Preview inside the given window (used by the Windows settings page) |
 | `/a` | Change password (Windows 9x only, ignored) |
+| `/installsystem` | Copies the file to `C:\Windows\System32` and exits (exit code 0 = success, otherwise a Windows error code). Requires administrator rights. Used by the **Install…** button; can also be used for scripted deployment. |
 
 The screen saver ends on any key press, mouse click, mouse wheel, or mouse movement of more than 10 pixels. Only one instance runs at a time.
 
@@ -253,6 +285,10 @@ src/
                    detail analysis, blurred background
   motion.cpp       Ken Burns motion planning and evaluation
   renderer.cpp     Direct2D rendering, timeline, transitions, overlays
+  install.cpp      self-installation (Install... button, /installsystem)
+dist/
+  install.cmd      installation script for the release ZIPs
+  uninstall.cmd    uninstallation script for the release ZIPs
 res/
   CCKBDScreenSaver.rc   dialog, version information, icon, manifest
   app.manifest          visual styles, per-monitor DPI awareness v2

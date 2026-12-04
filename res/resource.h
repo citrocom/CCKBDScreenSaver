@@ -67,3 +67,4 @@
 #define IDC_ABOUT            1060
 #define IDC_DEFAULTS         1061
 #define IDC_TEST             1062
+#define IDC_INSTALL          1063

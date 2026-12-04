@@ -9,6 +9,7 @@
 #include <vector>
 #include "../res/resource.h"
 #include "common.h"
+#include "install.h"
 #include "monitors.h"
 #include "settings.h"
 #include "version.h"
@@ -109,6 +110,10 @@ const TipText kTips[] = {
     {IDC_TEST, L"Saves the settings and starts the screen saver for a test.\n"
                L"Move the mouse or press a key to end it.\n"
                L"Cancel restores the previous settings afterwards."},
+    {IDC_INSTALL, L"Installs the screen saver permanently: copies it to the Windows folder (for all users) "
+                  L"or to your user folder (only for you) and sets it as the active screen saver.\n"
+                  L"This button is only shown while the screen saver is started from another place, "
+                  L"e.g. from the desktop or the download folder."},
     {IDOK, L"Saves the settings and closes the dialog."},
     {IDCANCEL, L"Closes the dialog without saving the changes."},
 };
@@ -319,6 +324,88 @@ void LaunchTest() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Installation (see install.h)
+// ---------------------------------------------------------------------------
+constexpr int kBtnAllUsers = 101;
+constexpr int kBtnCurrentUser = 102;
+
+HRESULT CALLBACK InstallTaskDialogCallback(HWND hwnd, UINT msg, WPARAM, LPARAM, LONG_PTR) {
+    if (msg == TDN_CREATED)   // UAC shield on the "all users" choice
+        SendMessageW(hwnd, TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE, kBtnAllUsers, TRUE);
+    return S_OK;
+}
+
+void ShowError(HWND owner, const wchar_t* what, DWORD err) {
+    wchar_t* sys = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                   err, 0, reinterpret_cast<LPWSTR>(&sys), 0, nullptr);
+    std::wstring text = std::wstring(what) + L"\n\n" + (sys ? sys : L"") + L"(error " + std::to_wstring(err) + L")";
+    if (sys) LocalFree(sys);
+    MessageBoxW(owner, text.c_str(), L"CCKBDScreenSaver", MB_OK | MB_ICONERROR);
+}
+
+// Asks where to install, saves the current settings, copies the file and activates it.
+// Returns true if the screen saver was installed (the dialog is then closed).
+bool InstallScreenSaver(HWND dlg, DialogState& st) {
+    const std::wstring userPath = install::UserInstallPath();
+    const std::wstring systemPath = install::SystemInstallPath();
+    const std::wstring content =
+        L"This screen saver is currently started from:\n" + install::ModulePath() +
+        L"\n\nTo use it permanently, it is copied to a fixed place and set as your active screen saver. "
+        L"Your settings are saved first.";
+    const std::wstring allUsers = L"For all users\nCopies the screen saver to the Windows folder "
+                                  L"(%SystemRoot%\\System32). Requires administrator rights.";
+    const std::wstring meOnly = L"Only for me\nCopies the screen saver to your user folder "
+                                L"(%LOCALAPPDATA%\\Programs\\CCKBDScreenSaver). No administrator rights required.";
+    const TASKDIALOG_BUTTON buttons[] = {{kBtnAllUsers, allUsers.c_str()}, {kBtnCurrentUser, meOnly.c_str()}};
+
+    TASKDIALOGCONFIG tdc{};
+    tdc.cbSize = sizeof(tdc);
+    tdc.hwndParent = dlg;
+    tdc.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    tdc.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    tdc.pszWindowTitle = L"Install CCKBDScreenSaver";
+    tdc.pszMainInstruction = L"Where should CCKBDScreenSaver be installed?";
+    tdc.pszContent = content.c_str();
+    tdc.cButtons = 2;
+    tdc.pButtons = buttons;
+    tdc.nDefaultButton = kBtnAllUsers;
+    tdc.pfCallback = InstallTaskDialogCallback;
+
+    int choice = 0;
+    if (FAILED(TaskDialogIndirect(&tdc, &choice, nullptr, nullptr))) return false;
+    if (choice != kBtnAllUsers && choice != kBtnCurrentUser) return false;
+
+    // Save the settings shown in the dialog (they are stored per user, independent of the file location).
+    Settings s = st.original;
+    GetControls(dlg, st, s);
+    s.Save();
+    st.original = s;
+    st.tested = false;
+
+    std::wstring target;
+    DWORD err;
+    if (choice == kBtnAllUsers) {
+        target = systemPath;
+        err = install::InstallForAllUsersElevated(dlg);
+        if (err == ERROR_CANCELLED) return false;   // UAC prompt declined
+    } else {
+        target = userPath;
+        err = install::CopySelfTo(userPath);
+    }
+    if (err != ERROR_SUCCESS) {
+        ShowError(dlg, (L"The screen saver could not be copied to:\n" + target).c_str(), err);
+        return false;
+    }
+    if (!install::ActivateScreenSaver(target)) {
+        MessageBoxW(dlg, (L"The screen saver was installed to:\n" + target +
+                          L"\n\nPlease select \"CCKBDScreenSaver\" in the Windows screen saver settings.").c_str(),
+                    L"CCKBDScreenSaver", MB_OK | MB_ICONINFORMATION);
+    }
+    return true;
+}
+
 INT_PTR CALLBACK ConfigDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     DialogState* st = reinterpret_cast<DialogState*>(GetWindowLongPtrW(dlg, DWLP_USER));
     switch (msg) {
@@ -332,7 +419,8 @@ INT_PTR CALLBACK ConfigDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                                                           GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
             SendMessageW(dlg, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(st->iconBig));
             SendMessageW(dlg, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(st->iconSmall));
-            SetDlgItemTextW(dlg, IDC_ABOUT, L"" APP_NAME " " APP_VERSION_SHORT " - " APP_COPYRIGHT "\n" APP_URL);
+            SetDlgItemTextW(dlg, IDC_ABOUT, L"" APP_NAME " " APP_VERSION_SHORT "\n" APP_COPYRIGHT "\n" APP_URL);
+            ShowWindow(GetDlgItem(dlg, IDC_INSTALL), install::IsInstalledCopy() ? SW_HIDE : SW_SHOW);
             InitMonitorList(dlg, *st);
             SetControls(dlg, *st, st->original);
             CreateTooltips(dlg);
@@ -357,6 +445,10 @@ INT_PTR CALLBACK ConfigDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     s.Save();
                     st->tested = true;
                     LaunchTest();
+                    return TRUE;
+                }
+                case IDC_INSTALL: {
+                    if (InstallScreenSaver(dlg, *st)) EndDialog(dlg, IDOK);
                     return TRUE;
                 }
                 case IDOK: {

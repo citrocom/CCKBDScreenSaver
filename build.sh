@@ -37,7 +37,7 @@ build_arch() {
         -municode -mwindows -static -s \
         -DUNICODE -D_UNICODE -DNOMINMAX -D_CRT_SECURE_NO_WARNINGS -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 \
         src/main.cpp src/settings.cpp src/monitors.cpp src/playlist.cpp src/motion.cpp \
-        src/imageloader.cpp src/renderer.cpp src/configdlg.cpp "$out/resources.o" \
+        src/imageloader.cpp src/renderer.cpp src/configdlg.cpp src/install.cpp "$out/resources.o" \
         -o "$out/CCKBDScreenSaver.scr" "${extra[@]}" \
         -ld2d1 -ldwrite -lwindowscodecs -lole32 -loleaut32 -luuid -lcomctl32 -lshell32 -lshlwapi -lwinmm
 

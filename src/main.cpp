@@ -7,6 +7,8 @@
 //   /c[:hwnd]     show the settings dialog (also: no arguments)
 //   /p <hwnd>     preview inside the small monitor picture of the settings page
 //   /a <hwnd>     change password (Windows 9x only - ignored)
+//   /installsystem  copy this file to %SystemRoot%\System32 (needs administrator rights;
+//                   used by the "Install..." button of the settings dialog)
 
 #include <windows.h>
 #include <dwrite.h>
@@ -20,6 +22,7 @@
 #include "../res/resource.h"
 #include "common.h"
 #include "configdlg.h"
+#include "install.h"
 #include "monitors.h"
 #include "playlist.h"
 #include "renderer.h"
@@ -29,7 +32,7 @@ namespace {
 
 const wchar_t kWindowClass[] = L"CCKBDScreenSaverWindow";
 
-enum class RunMode { Config, Preview, Saver, None };
+enum class RunMode { Config, Preview, Saver, InstallSystem, None };
 
 struct CommandLine {
     RunMode mode = RunMode::Config;
@@ -47,7 +50,9 @@ CommandLine ParseCommandLine() {
     if (!argv) return cl;
     if (argc >= 2) {
         std::wstring a = argv[1];
-        if (!a.empty() && (a[0] == L'/' || a[0] == L'-')) {
+        if (_wcsicmp(a.c_str(), L"/installsystem") == 0 || _wcsicmp(a.c_str(), L"-installsystem") == 0) {
+            cl.mode = RunMode::InstallSystem;
+        } else if (!a.empty() && (a[0] == L'/' || a[0] == L'-')) {
             const wchar_t c = static_cast<wchar_t>(towlower(a.size() > 1 ? a[1] : L' '));
             std::wstring num;
             const size_t colon = a.find(L':');
@@ -365,6 +370,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             return RunSaver(inst);
         case RunMode::Preview:
             return RunPreview(inst, cl.hwnd);
+        case RunMode::InstallSystem:
+            // Elevated helper started by the settings dialog: copy to System32.
+            return install::RunInstallSystem();
         case RunMode::Config: {
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             HWND parent = (cl.hwnd && IsWindow(cl.hwnd)) ? cl.hwnd : nullptr;
