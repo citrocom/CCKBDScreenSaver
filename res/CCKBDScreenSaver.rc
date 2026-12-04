@@ -57,51 +57,52 @@ END
 // ---------------------------------------------------------------------------
 // Settings dialog
 // ---------------------------------------------------------------------------
-IDD_CONFIG DIALOGEX 0, 0, 470, 292
+IDD_CONFIG DIALOGEX 0, 0, 470, 304
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "CCKBDScreenSaver Settings"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
     // ---------------- Pictures
-    GROUPBOX        "Pictures", -1, 7, 4, 226, 110
+    GROUPBOX        "Pictures", -1, 7, 4, 226, 122
     LTEXT           "Folder:", -1, 14, 19, 30, 8
     EDITTEXT        IDC_FOLDER, 46, 17, 130, 13, ES_AUTOHSCROLL
     PUSHBUTTON      "&Browse...", IDC_BROWSE, 180, 16, 46, 14
-    LTEXT           "Order:", -1, 14, 37, 30, 8
-    AUTORADIOBUTTON "&Sequential", IDC_ORDER_SEQ, 46, 36, 54, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "&Random", IDC_ORDER_RND, 102, 36, 44, 10
-    AUTORADIOBUTTON "S&huffle", IDC_ORDER_SHF, 150, 36, 60, 10
-    LTEXT           "Seconds per picture:", -1, 14, 55, 74, 8
-    EDITTEXT        IDC_SECONDS, 90, 53, 34, 13, ES_NUMBER | WS_GROUP
+    AUTOCHECKBOX    "Include pictures from s&ubfolders", IDC_SUBFOLDERS, 46, 33, 180, 10
+    LTEXT           "Order:", -1, 14, 49, 30, 8
+    AUTORADIOBUTTON "&Sequential", IDC_ORDER_SEQ, 46, 48, 54, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Random", IDC_ORDER_RND, 102, 48, 44, 10
+    AUTORADIOBUTTON "S&huffle", IDC_ORDER_SHF, 150, 48, 60, 10
+    LTEXT           "Seconds per picture:", -1, 14, 67, 74, 8
+    EDITTEXT        IDC_SECONDS, 90, 65, 34, 13, ES_NUMBER | WS_GROUP
     CONTROL         "", IDC_SECONDS_SPIN, "msctls_updown32",
                     UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS,
-                    124, 53, 10, 13
-    LTEXT           "Display:", -1, 14, 73, 30, 8
-    COMBOBOX        IDC_FITMODE, 46, 71, 180, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Resume the sequential order where it stopped last time", IDC_RESUME, 14, 93, 212, 10
+                    124, 65, 10, 13
+    LTEXT           "Display:", -1, 14, 85, 30, 8
+    COMBOBOX        IDC_FITMODE, 46, 83, 180, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Resume the sequential order where it stopped last time", IDC_RESUME, 14, 105, 212, 10
 
     // ---------------- Motion
-    GROUPBOX        "Motion", -1, 7, 118, 226, 148
-    LTEXT           "Zoom speed:", -1, 14, 133, 60, 8
-    LTEXT           "Slow", -1, 76, 133, 20, 8
-    CONTROL         "", IDC_ZOOMSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 130, 96, 15
-    LTEXT           "Fast", -1, 198, 133, 28, 8
-    LTEXT           "Max. pan speed:", -1, 14, 151, 60, 8
-    LTEXT           "Slow", -1, 76, 151, 20, 8
-    CONTROL         "", IDC_PANSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 148, 96, 15
-    LTEXT           "Fast", -1, 198, 151, 28, 8
-    LTEXT           "Max. zoom:", -1, 14, 169, 60, 8
-    LTEXT           "Small", -1, 76, 169, 20, 8
-    CONTROL         "", IDC_ZOOMDIST, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 166, 96, 15
-    LTEXT           "Large", -1, 198, 169, 28, 8
-    LTEXT           "Quality:", -1, 14, 187, 60, 8
-    LTEXT           "Low", -1, 76, 187, 20, 8
-    CONTROL         "", IDC_QUALITY, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 184, 96, 15
-    LTEXT           "High", -1, 198, 187, 28, 8
-    AUTOCHECKBOX    "Always pan across the entire picture", IDC_PANENTIRE, 14, 207, 212, 10
-    AUTOCHECKBOX    "Prefer the upper part of the picture (portraits)", IDC_VBIAS, 14, 219, 212, 10
-    AUTOCHECKBOX    "Zoom towards areas with many details (e.g. faces)", IDC_DETAIL, 14, 231, 212, 10
-    AUTOCHECKBOX    "Smooth acceleration (ease in / ease out)", IDC_SMOOTH, 14, 243, 212, 10
+    GROUPBOX        "Motion", -1, 7, 130, 226, 148
+    LTEXT           "Zoom speed:", -1, 14, 145, 60, 8
+    LTEXT           "Slow", -1, 76, 145, 20, 8
+    CONTROL         "", IDC_ZOOMSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 142, 96, 15
+    LTEXT           "Fast", -1, 198, 145, 28, 8
+    LTEXT           "Max. pan speed:", -1, 14, 163, 60, 8
+    LTEXT           "Slow", -1, 76, 163, 20, 8
+    CONTROL         "", IDC_PANSPEED, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 160, 96, 15
+    LTEXT           "Fast", -1, 198, 163, 28, 8
+    LTEXT           "Max. zoom:", -1, 14, 181, 60, 8
+    LTEXT           "Small", -1, 76, 181, 20, 8
+    CONTROL         "", IDC_ZOOMDIST, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 178, 96, 15
+    LTEXT           "Large", -1, 198, 181, 28, 8
+    LTEXT           "Quality:", -1, 14, 199, 60, 8
+    LTEXT           "Low", -1, 76, 199, 20, 8
+    CONTROL         "", IDC_QUALITY, "msctls_trackbar32", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 98, 196, 96, 15
+    LTEXT           "High", -1, 198, 199, 28, 8
+    AUTOCHECKBOX    "Always pan across the entire picture", IDC_PANENTIRE, 14, 219, 212, 10
+    AUTOCHECKBOX    "Prefer the upper part of the picture (portraits)", IDC_VBIAS, 14, 231, 212, 10
+    AUTOCHECKBOX    "Zoom towards areas with many details (e.g. faces)", IDC_DETAIL, 14, 243, 212, 10
+    AUTOCHECKBOX    "Smooth acceleration (ease in / ease out)", IDC_SMOOTH, 14, 255, 212, 10
 
     // ---------------- Transitions
     GROUPBOX        "Transitions", -1, 240, 4, 223, 84
@@ -133,19 +134,19 @@ BEGIN
     AUTOCHECKBOX    "Primary monitor only", IDC_OVL_PRIMARY, 247, 152, 120, 10
 
     // ---------------- Monitors
-    GROUPBOX        "Monitors", -1, 240, 172, 223, 94
+    GROUPBOX        "Monitors", -1, 240, 172, 223, 106
     AUTORADIOBUTTON "Same picture on all monitors", IDC_MON_SAME, 247, 185, 200, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Different picture on each monitor", IDC_MON_DIFF, 247, 196, 200, 10
     AUTORADIOBUTTON "One picture spanning all monitors", IDC_MON_SPAN, 247, 207, 200, 10
     CONTROL         "", IDC_MONLIST, "SysListView32",
                     LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP | WS_GROUP,
-                    247, 220, 209, 30
-    AUTOCHECKBOX    "Force software rendering (troubleshooting)", IDC_SOFTWARE, 247, 253, 209, 10
+                    247, 220, 209, 42
+    AUTOCHECKBOX    "Force software rendering (troubleshooting)", IDC_SOFTWARE, 247, 265, 209, 10
 
     // ---------------- Bottom
-    LTEXT           "", IDC_ABOUT, 7, 272, 230, 18
-    PUSHBUTTON      "&Defaults", IDC_DEFAULTS, 248, 272, 50, 14
-    PUSHBUTTON      "&Test", IDC_TEST, 302, 272, 50, 14
-    DEFPUSHBUTTON   "OK", IDOK, 356, 272, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 410, 272, 53, 14
+    LTEXT           "", IDC_ABOUT, 7, 284, 230, 18
+    PUSHBUTTON      "&Defaults", IDC_DEFAULTS, 248, 284, 50, 14
+    PUSHBUTTON      "&Test", IDC_TEST, 302, 284, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 356, 284, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 410, 284, 53, 14
 END

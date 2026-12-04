@@ -254,7 +254,7 @@ int RunSaver(HINSTANCE inst) {
     // ---- Picture list and renderers
     Playlist playlist;
     std::wstring playlistError;
-    playlist.Scan(s.pictureFolder, playlistError);
+    playlist.Scan(s.pictureFolder, s.includeSubfolders, playlistError);
     Com<IDWriteFactory> dwrite = CreateDWrite();
     const uint64_t seed = MakeSeed();
     const size_t startIndex =
@@ -335,7 +335,7 @@ int RunPreview(HINSTANCE inst, HWND parent) {
     s.Load();
     Playlist playlist;
     std::wstring err;
-    if (!playlist.Scan(s.pictureFolder, err)) err = L"No pictures";
+    if (!playlist.Scan(s.pictureFolder, s.includeSubfolders, err)) err = L"No pictures";
     Com<IDWriteFactory> dwrite = CreateDWrite();
 
     RendererConfig cfg;

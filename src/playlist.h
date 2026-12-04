@@ -20,9 +20,10 @@
 
 class Playlist {
 public:
-    // Scans the folder (not recursive) for JPEG and PNG files.
-    // Returns false and sets 'error' if the folder is missing or empty.
-    bool Scan(const std::wstring& folder, std::wstring& error);
+    // Scans the folder for JPEG and PNG files, optionally including all subfolders
+    // (hidden/system folders and folder links such as junctions are skipped).
+    // Returns false and sets 'error' if the folder is missing or contains no pictures.
+    bool Scan(const std::wstring& folder, bool includeSubfolders, std::wstring& error);
 
     size_t Count() const { return files_.size(); }
     const std::wstring& Path(size_t i) const { return files_[i]; }

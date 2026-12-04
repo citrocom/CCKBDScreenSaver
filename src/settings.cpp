@@ -61,7 +61,8 @@ void Settings::Load() {
         return;
 
     pictureFolder   = ReadString(key, L"PictureFolder", pictureFolder);
-    order           = static_cast<PictureOrder>(ReadDword(key, L"Order", static_cast<DWORD>(order)));
+    includeSubfolders = ReadDword(key, L"IncludeSubfolders", includeSubfolders) != 0;
+    order          = static_cast<PictureOrder>(ReadDword(key, L"Order", static_cast<DWORD>(order)));
     secondsPerImage = static_cast<int>(ReadDword(key, L"SecondsPerImage", secondsPerImage));
     fitMode         = static_cast<FitMode>(ReadDword(key, L"FitMode", static_cast<DWORD>(fitMode)));
     resumeSequence  = ReadDword(key, L"ResumeSequence", resumeSequence) != 0;
@@ -102,6 +103,7 @@ void Settings::Save() const {
         return;
 
     WriteString(key, L"PictureFolder", pictureFolder);
+    WriteDword(key, L"IncludeSubfolders", includeSubfolders);
     WriteDword(key, L"Order", static_cast<DWORD>(order));
     WriteDword(key, L"SecondsPerImage", secondsPerImage);
     WriteDword(key, L"FitMode", static_cast<DWORD>(fitMode));

@@ -22,6 +22,123 @@ struct DialogState {
     HICON                    iconBig = nullptr, iconSmall = nullptr;
 };
 
+// ---------------------------------------------------------------------------
+// Tooltips: one explanation per control of the settings dialog
+// ---------------------------------------------------------------------------
+struct TipText {
+    int            id;
+    const wchar_t* text;
+};
+
+const TipText kTips[] = {
+    // Pictures
+    {IDC_FOLDER, L"Folder that contains your pictures (JPEG and PNG).\n"
+                 L"Environment variables such as %USERPROFILE% can be used."},
+    {IDC_BROWSE, L"Choose the picture folder."},
+    {IDC_SUBFOLDERS, L"Also shows the pictures in all subfolders of the picture folder.\n"
+                     L"Hidden and system folders as well as folder links (junctions) are skipped."},
+    {IDC_ORDER_SEQ, L"Shows the pictures in alphabetical order, sorted like Explorer (IMG_2 before IMG_10).\n"
+                    L"With subfolders, the pictures are shown folder by folder."},
+    {IDC_ORDER_RND, L"Picks a random picture each time.\n"
+                    L"A picture can come up again soon, but never twice in a row."},
+    {IDC_ORDER_SHF, L"Shows every picture once in random order, then starts a new random round."},
+    {IDC_SECONDS, L"How long each picture is shown, in seconds (2 to 300).\n"
+                  L"The duration of the transition is added."},
+    {IDC_SECONDS_SPIN, L"How long each picture is shown, in seconds (2 to 300)."},
+    {IDC_FITMODE, L"How the pictures are fitted to the screen:\n"
+                  L"- Fill the screen: covers the whole screen, the edges are cropped.\n"
+                  L"- Blurred background: the whole picture in front of a blurred copy of itself.\n"
+                  L"- Black borders: the whole picture with black bars.\n"
+                  L"- Stretch: distorts the picture to the aspect ratio of the screen."},
+    {IDC_RESUME, L"Only for the sequential order: the next start continues with the picture after the "
+                 L"one shown last, instead of starting again with the first picture."},
+
+    // Motion
+    {IDC_ZOOMSPEED, L"How fast the picture zooms in or out.\n"
+                    L"Left: barely noticeable, right: clearly visible."},
+    {IDC_PANSPEED, L"Maximum speed of the movement across the picture."},
+    {IDC_ZOOMDIST, L"Maximum zoom factor (1.08x to 2.25x).\n"
+                   L"Higher values bring details closer, but crop more of the picture."},
+    {IDC_QUALITY, L"Picture quality versus speed.\n"
+                  L"Low: reduced resolution and simple filtering (for slow graphics).\n"
+                  L"High: full resolution and high quality filtering."},
+    {IDC_PANENTIRE, L"Pictures whose shape differs from the screen (panoramas, portrait pictures) "
+                    L"travel from one end to the other, so that the whole picture is seen."},
+    {IDC_VBIAS, L"Focuses the motion on the upper third of the picture,\n"
+                L"where faces usually are in portraits."},
+    {IDC_DETAIL, L"Analyses each picture and zooms towards areas with many details,\n"
+                 L"such as faces or people, instead of a random point."},
+    {IDC_SMOOTH, L"The motion starts and ends slowly instead of moving at a constant speed.\n"
+                 L"The picture then stands still briefly during the transitions."},
+
+    // Transitions
+    {IDC_TRANSSPEED, L"Duration of the transition between two pictures (0.4 to 4 seconds)."},
+    {IDC_TR_CROSSFADE, L"Crossfade: the new picture slowly fades in over the old one."},
+    {IDC_TR_DIPBLACK, L"Dip to black: the old picture fades out to black, then the new one fades in."},
+    {IDC_TR_WIPE, L"Soft wipe: a soft edge moves across the screen and reveals the new picture."},
+    {IDC_TR_PUSH, L"Push: the new picture pushes the old one off the screen."},
+    {IDC_TR_ZOOM, L"Zoom: the old picture flies towards you while the new one settles in."},
+    {IDC_TR_BLUR, L"Blur: the old picture dissolves into blur, the new one comes into focus.\n"
+                  L"Needs Windows 8 or newer (or Windows 7 with the Platform Update)."},
+    {IDC_TR_IRIS, L"Iris: a soft circle opens and reveals the new picture."},
+    {IDC_TR_BLINDS, L"Blinds: the new picture appears like opening venetian blinds."},
+
+    // Overlays
+    {IDC_OVL_CLOCK, L"Shows the current time."},
+    {IDC_OVL_DATE, L"Shows the current date in the long format of your regional settings."},
+    {IDC_OVL_FILENAME, L"Shows the file name of the current picture."},
+    {IDC_OVL_TAKEN, L"Shows when the photo was taken (EXIF data of the camera, if available)."},
+    {IDC_OVL_COUNTER, L"Shows the position of the picture in the picture list, e.g. 17 / 342."},
+    {IDC_OVL_POS, L"Screen corner in which the overlays are shown."},
+    {IDC_OVL_SIZE, L"Text size of the overlays (relative to the screen height)."},
+    {IDC_OVL_PRIMARY, L"Shows the overlays on the primary monitor only.\n"
+                      L"Otherwise they are shown on every monitor."},
+
+    // Monitors
+    {IDC_MON_SAME, L"All monitors show the same picture at the same time,\n"
+                   L"each adapted to its own screen shape."},
+    {IDC_MON_DIFF, L"Each monitor shows a different picture."},
+    {IDC_MON_SPAN, L"One picture spans all enabled monitors, as if they were one large screen."},
+    {IDC_MONLIST, L"Monitors on which the screen saver is shown.\n"
+                  L"Unchecked monitors stay black."},
+    {IDC_SOFTWARE, L"Draws without the graphics card. Only for troubleshooting,\n"
+                   L"e.g. with faulty graphics drivers - much slower."},
+
+    // Buttons
+    {IDC_DEFAULTS, L"Resets all settings to their default values (the picture folder is kept)."},
+    {IDC_TEST, L"Saves the settings and starts the screen saver for a test.\n"
+               L"Move the mouse or press a key to end it.\n"
+               L"Cancel restores the previous settings afterwards."},
+    {IDOK, L"Saves the settings and closes the dialog."},
+    {IDCANCEL, L"Closes the dialog without saving the changes."},
+};
+
+void CreateTooltips(HWND dlg) {
+    HWND tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, dlg, nullptr,
+                               GetModuleHandleW(nullptr), nullptr);
+    if (!tip) return;
+
+    // Line wrapping at about 230 dialog units (scales with the dialog font / DPI).
+    RECT r = {0, 0, 230, 0};
+    MapDialogRect(dlg, &r);
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, r.right);
+    SendMessageW(tip, TTM_SETDELAYTIME, TTDT_INITIAL, 500);
+    SendMessageW(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 30000);
+
+    for (const TipText& t : kTips) {
+        HWND ctl = GetDlgItem(dlg, t.id);
+        if (!ctl) continue;
+        TTTOOLINFOW ti{};
+        ti.cbSize = sizeof(ti);
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = dlg;
+        ti.uId = reinterpret_cast<UINT_PTR>(ctl);
+        ti.lpszText = const_cast<LPWSTR>(t.text);
+        SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    }
+}
+
 void SetCheck(HWND dlg, int id, bool on) { CheckDlgButton(dlg, id, on ? BST_CHECKED : BST_UNCHECKED); }
 bool GetCheck(HWND dlg, int id) { return IsDlgButtonChecked(dlg, id) == BST_CHECKED; }
 
@@ -70,6 +187,7 @@ void InitMonitorList(HWND dlg, DialogState& st) {
 
 void SetControls(HWND dlg, const DialogState& st, const Settings& s) {
     SetDlgItemTextW(dlg, IDC_FOLDER, s.pictureFolder.c_str());
+    SetCheck(dlg, IDC_SUBFOLDERS, s.includeSubfolders);
     CheckRadioButton(dlg, IDC_ORDER_SEQ, IDC_ORDER_SHF, IDC_ORDER_SEQ + static_cast<int>(s.order));
     SendDlgItemMessageW(dlg, IDC_SECONDS_SPIN, UDM_SETRANGE32, 2, 300);
     SendDlgItemMessageW(dlg, IDC_SECONDS_SPIN, UDM_SETPOS32, 0, s.secondsPerImage);
@@ -112,6 +230,7 @@ void GetControls(HWND dlg, const DialogState& st, Settings& s) {
     wchar_t buf[MAX_PATH * 2] = L"";
     GetDlgItemTextW(dlg, IDC_FOLDER, buf, MAX_PATH * 2);
     s.pictureFolder = buf;
+    s.includeSubfolders = GetCheck(dlg, IDC_SUBFOLDERS);
     if (GetCheck(dlg, IDC_ORDER_SEQ)) s.order = PictureOrder::Sequential;
     else if (GetCheck(dlg, IDC_ORDER_RND)) s.order = PictureOrder::Random;
     else s.order = PictureOrder::Shuffle;
@@ -216,6 +335,7 @@ INT_PTR CALLBACK ConfigDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SetDlgItemTextW(dlg, IDC_ABOUT, L"" APP_NAME " " APP_VERSION_SHORT " - " APP_COPYRIGHT "\n" APP_URL);
             InitMonitorList(dlg, *st);
             SetControls(dlg, *st, st->original);
+            CreateTooltips(dlg);
             return TRUE;
         }
         case WM_COMMAND:

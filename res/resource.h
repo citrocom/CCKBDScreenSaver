@@ -22,6 +22,7 @@
 #define IDC_SECONDS_SPIN     1007
 #define IDC_FITMODE          1008
 #define IDC_RESUME           1009
+#define IDC_SUBFOLDERS       1018
 
 // Motion
 #define IDC_ZOOMSPEED        1010

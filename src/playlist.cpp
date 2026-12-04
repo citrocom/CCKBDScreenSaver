@@ -6,6 +6,7 @@
 #include "common.h"
 #include <shlwapi.h>
 #include <algorithm>
+#include <cwchar>
 
 namespace {
 
@@ -19,7 +20,7 @@ bool HasPictureExtension(const wchar_t* name) {
 
 }  // namespace
 
-bool Playlist::Scan(const std::wstring& folderIn, std::wstring& error) {
+bool Playlist::Scan(const std::wstring& folderIn, bool includeSubfolders, std::wstring& error) {
     files_.clear();
     std::wstring folder = folderIn;
     while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/')) folder.pop_back();
@@ -34,20 +35,38 @@ bool Playlist::Scan(const std::wstring& folderIn, std::wstring& error) {
         return false;
     }
 
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
-                                FIND_FIRST_EX_LARGE_FETCH);
-    if (h != INVALID_HANDLE_VALUE) {
+    // Iterative scan (no recursion depth issues with deep folder trees).
+    constexpr size_t kMaxFiles = 1000000;
+    std::vector<std::wstring> pending{folder};
+    while (!pending.empty() && files_.size() < kMaxFiles) {
+        const std::wstring dir = pending.back();
+        pending.pop_back();
+
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                    FIND_FIRST_EX_LARGE_FETCH);
+        if (h == INVALID_HANDLE_VALUE) continue;   // e.g. access denied - skip this folder
         do {
-            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
+            const DWORD a = fd.dwFileAttributes;
+            if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!includeSubfolders) continue;
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                // Skip hidden/system folders (e.g. $RECYCLE.BIN, thumbnails caches) and links
+                // (junctions/symlinks), which could lead to loops or duplicate pictures.
+                if (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+                pending.push_back(dir + L"\\" + fd.cFileName);
+                continue;
+            }
+            if (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
             if (!HasPictureExtension(fd.cFileName)) continue;
-            files_.push_back(folder + L"\\" + fd.cFileName);
-        } while (FindNextFileW(h, &fd));
+            files_.push_back(dir + L"\\" + fd.cFileName);
+        } while (FindNextFileW(h, &fd) && files_.size() < kMaxFiles);
         FindClose(h);
     }
 
     if (files_.empty()) {
         error = L"No pictures (JPEG or PNG) were found in:\n" + folder;
+        if (includeSubfolders) error += L"\n(including subfolders)";
         return false;
     }
 

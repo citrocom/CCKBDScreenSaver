@@ -44,6 +44,7 @@ constexpr unsigned TR_ALL = (1u << TRANSITION_COUNT) - 1u;
 struct Settings {
     // --- Pictures
     std::wstring  pictureFolder;
+    bool          includeSubfolders = false;  // scan all subfolders as well
     PictureOrder  order            = PictureOrder::Shuffle;
     int           secondsPerImage  = 8;      // 2 .. 300
     FitMode       fitMode          = FitMode::Fill;

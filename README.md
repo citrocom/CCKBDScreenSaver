@@ -29,7 +29,8 @@ CCKBDScreenSaver is based on the ideas of the discontinued *MotionPicture Screen
 
 ### Pictures
 - JPEG and PNG pictures from one folder (`.jpg`, `.jpeg`, `.jpe`, `.jfif`, `.png`)
-- Order: *Sequential* (natural sort, like Explorer), *Random* (never the same picture twice in a row) or *Shuffle* (every picture once per round)
+- Optionally including all subfolders. Hidden and system folders as well as folder links (junctions, symbolic links) are skipped, which prevents loops and duplicates.
+- Order: *Sequential* (natural sort, like Explorer; with subfolders folder by folder), *Random* (never the same picture twice in a row) or *Shuffle* (every picture once per round)
 - Display time per picture: 2 to 300 seconds
 - *Resume*: with sequential order, the next start continues where the slideshow stopped
 - EXIF orientation is applied, so photos taken in portrait orientation are shown upright
@@ -78,6 +79,7 @@ The Ken Burns motion continues during the transitions, so movement never stops.
 - Automatic fallback to the software renderer if hardware rendering is not available. Software rendering can also be forced for troubleshooting.
 - Preview in the small monitor picture of the Windows screen saver settings
 - *Test* button in the settings dialog
+- Every setting in the settings dialog is explained by a tooltip
 
 ---
 
@@ -126,6 +128,7 @@ All settings are stored per user under
 | Dialog | Registry value | Range | Default |
 |---|---|---|---|
 | Folder | `PictureFolder` (REG_SZ) | path, environment variables allowed | `%USERPROFILE%\Pictures` |
+| Include pictures from subfolders | `IncludeSubfolders` | 0 / 1 | 0 |
 | Order | `Order` | 0 = Sequential, 1 = Random, 2 = Shuffle | 2 |
 | Seconds per picture | `SecondsPerImage` | 2 – 300 | 8 |
 | Display | `FitMode` | 0 = Fill, 1 = Blurred background, 2 = Black borders, 3 = Stretch | 0 |
@@ -242,10 +245,10 @@ python3 tools/make_icon.py res/app.ico
 ```
 src/
   main.cpp         entry point, command line, windows per monitor, message loop, exit on input
-  configdlg.cpp    settings dialog (Win32 dialog resource, modern folder picker)
+  configdlg.cpp    settings dialog (Win32 dialog resource, tooltips, modern folder picker)
   settings.cpp     settings, registry storage, derived values
   monitors.cpp     monitor enumeration (+ test hook CCKBD_TEST_MONITORS)
-  playlist.cpp     folder scan and deterministic picture sequence per stream
+  playlist.cpp     folder scan (optionally recursive) and deterministic picture sequence per stream
   imageloader.cpp  WIC decoding, EXIF orientation / date, downscaling,
                    detail analysis, blurred background
   motion.cpp       Ken Burns motion planning and evaluation
